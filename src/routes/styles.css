@@ -1,4 +1,29 @@
-/* In dieser Datei können globale Styles definiert werden */
-h1 {
-    color: orangered;
+:root {
+    --roomies-green: #184b39;
+    --roomies-green-light: #eaf3ed;
+    --roomies-background: #f8faf8;
+}
+
+body {
+    background-color: var(--roomies-background);
+}
+
+.roomies-navbar {
+    --bs-navbar-brand-color: var(--roomies-green);
+    --bs-navbar-brand-hover-color: var(--roomies-green);
+    --bs-navbar-active-color: var(--roomies-green);
+}
+
+.roomies-navbar .nav-link.active {
+    background-color: var(--roomies-green-light);
+    font-weight: 600;
+}
+
+h1,
+.roomies-link {
+    color: var(--roomies-green);
+}
+
+.roomies-intro {
+    background-color: var(--roomies-green-light);
 }
