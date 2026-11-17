@@ -18,6 +18,6 @@ Falls noch keine `.env` existiert, kopiere `.env.example` nach `.env` und konfig
 npm run dev
 ```
 
-Öffne die im Terminal angezeigte Adresse, normalerweise `http://localhost:5173`. Das Dashboard und die Roomies-Platzhalterseiten funktionieren ohne laufendes Backend. Die Route `/jobs` enthält vorübergehend das Freelancer4U-Beispiel für Server-Load-Funktionen und Form Actions. Sie erwartet weiterhin die Freelancer4U-API.
+Öffne die im Terminal angezeigte Adresse, normalerweise `http://localhost:5173`. Das Dashboard und die Roomies-Platzhalterseiten funktionieren ohne laufendes Backend. Für die Einkaufsliste unter `/shopping` muss das Roomies-Backend an der in `.env` konfigurierten Adresse laufen. Wähle auf der Seite einen Haushalt aus, um seine Einkaufsliste zu sehen, Einträge hinzuzufügen und sie als gekauft zu markieren.
 
 Den Produktions-Build kannst du mit `npm run build` prüfen.

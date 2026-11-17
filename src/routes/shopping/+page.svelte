@@ -1,6 +1,28 @@
 <script>
-  let { data } = $props();
+  import { enhance } from "$app/forms";
+  import { page } from "$app/state";
+
+  let { data, form } = $props();
   let { households, householdId, items, error } = $derived(data);
+  let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
+  let actionQuery = $derived(`?householdId=${encodeURIComponent(householdId)}&`);
+  let submitting = $state(false);
+
+  function enhanceMutation({ cancel }) {
+    if (submitting) {
+      cancel();
+      return;
+    }
+
+    submitting = true;
+    return async ({ update }) => {
+      try {
+        await update({ navigate: false });
+      } finally {
+        submitting = false;
+      }
+    };
+  }
 </script>
 
 <h1 class="mb-2">Shopping List</h1>
@@ -27,6 +49,35 @@
   </form>
 {/if}
 
+{#if feedback?.success}
+  <p class="alert alert-success" role="status">{feedback.success}</p>
+{:else if feedback?.error && feedback.error !== error}
+  <p class="alert alert-danger" role="alert">{feedback.error}</p>
+{/if}
+
+{#if householdId}
+  {#key householdId}
+    <form class="card card-body mb-4" method="post" action={`${actionQuery}/createItem`} use:enhance={enhanceMutation}>
+      <h2 class="h5 mb-3">Add an item</h2>
+      <div class="row g-3 mb-3">
+        <div class="col-sm-8">
+          <label class="form-label" for="item-name">Name</label>
+          <input class="form-control" id="item-name" name="name" value={feedback?.values?.name ?? ""} required />
+        </div>
+        <div class="col-sm-4">
+          <label class="form-label" for="item-quantity">Quantity (optional)</label>
+          <input class="form-control" id="item-quantity" name="quantity" value={feedback?.values?.quantity ?? ""} />
+        </div>
+        <div class="col-12">
+          <label class="form-label" for="item-notes">Notes (optional)</label>
+          <textarea class="form-control" id="item-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
+        </div>
+      </div>
+      <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add item</button>
+    </form>
+  {/key}
+{/if}
+
 {#if error}
   <p class="alert alert-warning" role="alert">{error}</p>
 {:else if households.length === 0}
@@ -49,7 +100,20 @@
             <div class="small text-body-secondary">{item.notes}</div>
           {/if}
         </div>
-        <span class="badge {bought ? 'text-bg-success' : 'text-bg-secondary'}">{item.status}</span>
+        <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
+          <span class="badge {bought ? 'text-bg-success' : 'text-bg-secondary'}">{item.status}</span>
+          {#if item.status === "OPEN"}
+            <form method="post" action={`${actionQuery}/buyItem`} use:enhance={enhanceMutation}>
+              <input type="hidden" name="itemId" value={item.id} />
+              <button
+                class="btn btn-sm btn-outline-success"
+                type="submit"
+                aria-label={`Mark as Bought — ${item.name}`}
+                disabled={submitting}
+              >Mark as Bought</button>
+            </form>
+          {/if}
+        </div>
       </li>
     {/each}
   </ul>
