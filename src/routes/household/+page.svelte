@@ -1,3 +1,110 @@
+<script>
+  import { enhance } from "$app/forms";
+
+  let { data, form } = $props();
+  let { households, householdId, error } = $derived(data);
+  let selected = $derived(households.find((household) => household.id === householdId));
+  let feedback = $derived(form?.householdId === householdId ? form : null);
+  let action = $derived(householdId ? `${householdQuery(householdId)}&/createHousehold` : "?/createHousehold");
+  let submitting = $state(false);
+
+  function householdQuery(id) {
+    return `?${new URLSearchParams({ householdId: id })}`;
+  }
+
+  function enhanceHouseholdForm({ cancel }) {
+    if (submitting) {
+      cancel();
+      return;
+    }
+
+    submitting = true;
+    return async ({ update }) => {
+      try {
+        await update({ navigate: false });
+      } finally {
+        submitting = false;
+      }
+    };
+  }
+</script>
+
 <h1 class="mb-2">Household</h1>
-<p class="lead">View and manage your shared flat details.</p>
-<p class="text-body-secondary mb-0">Coming soon</p>
+<p class="lead mb-4">View and create households.</p>
+
+{#if feedback?.success}
+  <div class="alert alert-success" role="status">
+    {feedback.success}
+    {#if feedback.createdHouseholdId}
+      <a class="alert-link ms-2" href={`${householdQuery(feedback.createdHouseholdId)}#household-details`}>View new household</a>
+    {/if}
+  </div>
+{:else if feedback?.error}
+  <p class="alert alert-danger" role="alert">{feedback.error}</p>
+{/if}
+
+<div class="row g-4">
+  <section class="col-lg-6" aria-labelledby="households-heading">
+    <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+      <h2 class="h5 mb-0" id="households-heading">Households</h2>
+      <a class="roomies-link small d-lg-none" href="#add-household">Add a household</a>
+    </div>
+    {#if error}
+      <p class="alert alert-warning" role="alert">{error}</p>
+    {:else if households.length === 0}
+      <p class="text-body-secondary">Add a household to get started.</p>
+    {:else}
+      <ul class="list-group">
+        {#each households as household (household.id)}
+          <li class="list-group-item p-0">
+            <a class="d-block p-3 text-decoration-none {selected?.id === household.id ? 'bg-success-subtle text-success-emphasis' : 'text-body'}"
+              href={`${householdQuery(household.id)}#household-details`} aria-current={selected?.id === household.id ? "true" : undefined}>
+              <strong class="d-block text-break">{household.name}</strong>
+              <span class="small text-body-secondary text-break">{household.address}, {household.place}</span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </section>
+
+  <div class="col-lg-6">
+    {#if selected}
+      <section class="card card-body mb-4" aria-labelledby="household-details">
+        <h2 class="h5 mb-3" id="household-details">Household details</h2>
+        <dl class="row mb-3">
+          <dt class="col-sm-4">Name</dt>
+          <dd class="col-sm-8 text-break">{selected.name}</dd>
+          <dt class="col-sm-4">Address</dt>
+          <dd class="col-sm-8 text-break">{selected.address}</dd>
+          <dt class="col-sm-4">Place</dt>
+          <dd class="col-sm-8 text-break">{selected.place}</dd>
+        </dl>
+        <a class="btn btn-outline-success align-self-start" href={`/members${householdQuery(selected.id)}`}>View members</a>
+      </section>
+    {:else if !error && householdId}
+      <p class="alert alert-warning" role="alert">This household is unavailable. Select another household.</p>
+    {:else if households.length > 0}
+      <p class="text-body-secondary">Select a household to view its details.</p>
+    {/if}
+
+    <form class="card card-body" method="post" {action} use:enhance={enhanceHouseholdForm}>
+      <h2 class="h5 mb-3" id="add-household">Add a household</h2>
+      <div class="mb-3">
+        <label class="form-label" for="household-name">Name</label>
+        <input class="form-control" id="household-name" name="name" value={feedback?.values?.name ?? ""} required />
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="household-address">Address</label>
+        <input class="form-control" id="household-address" name="address" value={feedback?.values?.address ?? ""} required />
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="household-place">Place</label>
+        <input class="form-control" id="household-place" name="place" value={feedback?.values?.place ?? ""} required />
+      </div>
+      <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>
+        {submitting ? "Adding household…" : "Add household"}
+      </button>
+    </form>
+  </div>
+</div>
