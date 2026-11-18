@@ -1,0 +1,177 @@
+import axios from "axios";
+import { fail } from "@sveltejs/kit";
+import { API_BASE_URL } from "$app/env/private";
+import { parseExpenseAmount } from "./amounts.js";
+
+const api = axios.create({
+  baseURL: API_BASE_URL.replace(/\/+$/, ""),
+  timeout: 10_000,
+});
+
+async function loadMembers(householdId) {
+  const { data } = await api.get("/api/members", { params: { householdId } });
+  return data.filter((member) => member.householdId === householdId)
+    .map(({ id, name }) => ({ id, name }));
+}
+
+async function loadExpenses(members) {
+  const results = await Promise.all(members.map(async ({ id }) => {
+    const { data } = await api.get("/api/expenses", { params: { createdByMemberId: id } });
+    return data.filter((expense) => expense.createdByMemberId === id);
+  }));
+  return results.flat();
+}
+
+async function loadShares(expenseId, memberIds) {
+  const { data } = await api.get("/api/expense-shares", { params: { expenseId } });
+  return data.filter((share) => share.expenseId === expenseId && memberIds.has(share.memberId));
+}
+
+function readText(formData, name) {
+  const value = formData.get(name);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function isValidDate(value) {
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export async function load({ url }) {
+  const requestedHouseholdId = url.searchParams.get("householdId");
+  const requestedActingMemberId = url.searchParams.get("actingMemberId");
+  const result = {
+    households: [], householdId: "", members: [], actingMemberId: "", expenses: [],
+    householdError: "", membersError: "", expensesError: "",
+  };
+
+  try {
+    const { data } = await api.get("/api/households");
+    result.households = data.map(({ id, name }) => ({ id, name }));
+  } catch {
+    return { ...result, householdError: "Could not load households. Please try again." };
+  }
+
+  if (!requestedHouseholdId || result.households.length === 0) return result;
+  if (!result.households.some(({ id }) => id === requestedHouseholdId)) {
+    return { ...result, householdError: "This household is unavailable. Select another household." };
+  }
+
+  result.householdId = requestedHouseholdId;
+  try {
+    result.members = await loadMembers(result.householdId);
+  } catch {
+    return { ...result, membersError: "Could not load household members. Please try again." };
+  }
+
+  const memberIds = new Set(result.members.map(({ id }) => id));
+  if (memberIds.has(requestedActingMemberId)) result.actingMemberId = requestedActingMemberId;
+
+  let expenses;
+  try {
+    expenses = await loadExpenses(result.members);
+  } catch {
+    return { ...result, expensesError: "Could not load expenses for this household. Please try again." };
+  }
+
+  expenses.sort((first, second) => second.date.localeCompare(first.date));
+  result.expenses = await Promise.all(expenses.map(async (expense) => {
+    try {
+      return { ...expense, shares: await loadShares(expense.id, memberIds), sharesError: false };
+    } catch {
+      return { ...expense, shares: [], sharesError: true };
+    }
+  }));
+  return result;
+}
+
+export const actions = {
+  createExpense: async ({ request, url }) => {
+    const householdId = url.searchParams.get("householdId");
+    const formData = await request.formData();
+    const memberIds = formData.getAll("memberIds").map((value) => typeof value === "string" ? value : "");
+    const values = {
+      title: readText(formData, "title"),
+      amount: readText(formData, "amount"),
+      date: readText(formData, "date"),
+      deadline: readText(formData, "deadline"),
+      notes: readText(formData, "notes"),
+      createdByMemberId: readText(formData, "createdByMemberId"),
+      memberIds,
+    };
+    const context = { householdId, values };
+    if (!householdId?.trim()) return fail(400, { ...context, error: "Select a household before adding an expense." });
+    if (!values.title) return fail(400, { ...context, error: "Enter an expense title." });
+    const parsed = parseExpenseAmount(values.amount);
+    if (!parsed) return fail(400, { ...context, error: "Enter a positive CHF amount with up to two decimal places that can be split in cents." });
+    if (!isValidDate(values.date) || (values.deadline && !isValidDate(values.deadline))) {
+      return fail(400, { ...context, error: "Enter a valid expense date and, if provided, a valid deadline." });
+    }
+    if (!values.createdByMemberId) return fail(400, { ...context, error: "Select who recorded the expense." });
+    if (!memberIds.length) return fail(400, { ...context, error: "Select at least one participant." });
+    if (new Set(memberIds).size !== memberIds.length) {
+      return fail(400, { ...context, error: "Select each participant only once." });
+    }
+
+    try {
+      const members = await loadMembers(householdId);
+      const householdMemberIds = new Set(members.map(({ id }) => id));
+      if (![values.createdByMemberId, ...memberIds].every((id) => householdMemberIds.has(id))) {
+        return fail(400, { ...context, error: "Choose a recorder and participants from the selected household." });
+      }
+
+      await api.post("/api/expenses", {
+        title: values.title,
+        amount: parsed.amount,
+        date: values.date,
+        deadline: values.deadline || undefined,
+        notes: values.notes || undefined,
+        createdByMemberId: values.createdByMemberId,
+        memberIds,
+      });
+      return { householdId, success: "Expense added." };
+    } catch (error) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      if (status === 400) return fail(400, { ...context, error: "Check the expense amount and participant selection." });
+      if (status === 404) return fail(404, { ...context, error: "A selected member is no longer available. Refresh the list and try again." });
+      return fail(502, { ...context, error: "Could not add the expense. Refresh the list before trying again." });
+    }
+  },
+
+  confirmPayment: async ({ request, url }) => {
+    const householdId = url.searchParams.get("householdId");
+    const memberId = url.searchParams.get("actingMemberId");
+    const formData = await request.formData();
+    const expenseId = readText(formData, "expenseId");
+    const shareId = readText(formData, "shareId");
+    if (!householdId?.trim() || !memberId?.trim() || !expenseId || !shareId) {
+      return fail(400, { householdId, error: "Select a household, an acting member and an expense share." });
+    }
+
+    const unavailable = "This expense share is unavailable in the selected household.";
+    const unavailablePayment = "Only the assigned member can confirm an open share. Refresh the list to see its current status.";
+    try {
+      const members = await loadMembers(householdId);
+      const memberIds = new Set(members.map(({ id }) => id));
+      if (!memberIds.has(memberId)) return fail(404, { householdId, error: unavailable });
+
+      const expenses = await loadExpenses(members);
+      if (!expenses.some(({ id }) => id === expenseId)) return fail(404, { householdId, error: unavailable });
+
+      const shares = await loadShares(expenseId, memberIds);
+      const share = shares.find(({ id }) => id === shareId);
+      if (!share) return fail(404, { householdId, error: unavailable });
+      if (share.memberId !== memberId || share.status !== "OPEN") {
+        return fail(400, { householdId, error: unavailablePayment });
+      }
+
+      await api.put(`/api/expense-shares/${encodeURIComponent(shareId)}/pay`, { memberId });
+      return { householdId, success: "Payment confirmed." };
+    } catch (error) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      if (status === 400) return fail(400, { householdId, error: unavailablePayment });
+      if (status === 404) return fail(404, { householdId, error: unavailable });
+      return fail(502, { householdId, error: "Could not confirm the payment. Refresh the list before trying again." });
+    }
+  },
+};
