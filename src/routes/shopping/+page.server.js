@@ -6,12 +6,12 @@ const requestTimeout = 10_000;
 const apiBaseUrl = API_BASE_URL.replace(/\/+$/, "");
 const shoppingItemsUrl = `${apiBaseUrl}/api/shopping-items`;
 
-async function loadShoppingItems(householdId) {
+async function loadShoppingItems(householdId, status) {
   const { data } = await axios.get(shoppingItemsUrl, {
-    params: { householdId },
+    params: { householdId, status },
     timeout: requestTimeout,
   });
-  return data.filter((item) => item.householdId === householdId);
+  return data.filter((item) => item.householdId === householdId && (!status || item.status === status));
 }
 
 function readText(formData, name) {
@@ -21,7 +21,8 @@ function readText(formData, name) {
 
 export async function load({ url }) {
   const requestedHouseholdId = url.searchParams.get("householdId");
-  const result = { households: [], householdId: "", items: [], error: "" };
+  const status = url.searchParams.get("status") === "BOUGHT" ? "BOUGHT" : "OPEN";
+  const result = { households: [], householdId: "", status, items: [], error: "" };
 
   try {
     const { data } = await axios.get(`${apiBaseUrl}/api/households`, {
@@ -43,7 +44,7 @@ export async function load({ url }) {
   result.householdId = requestedHouseholdId;
 
   try {
-    result.items = await loadShoppingItems(result.householdId);
+    result.items = await loadShoppingItems(result.householdId, status);
   } catch {
     result.error = "Could not load shopping items for this household. Please try again.";
   }

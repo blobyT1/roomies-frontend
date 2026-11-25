@@ -3,10 +3,16 @@
   import { page } from "$app/state";
 
   let { data, form } = $props();
-  let { households, householdId, items, error } = $derived(data);
+  let { households, householdId, status, items, error } = $derived(data);
   let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
-  let actionQuery = $derived(`?householdId=${encodeURIComponent(householdId)}&`);
+  let actionQuery = $derived(`${shoppingQuery(householdId, status)}&`);
   let submitting = $state(false);
+
+  function shoppingQuery(householdId, status) {
+    const params = new URLSearchParams({ householdId });
+    if (status === "BOUGHT") params.set("status", status);
+    return `?${params}`;
+  }
 
   function enhanceMutation({ cancel }) {
     if (submitting) {
@@ -30,6 +36,7 @@
 
 {#if households.length > 0}
   <form class="col-sm-8 col-md-6 col-lg-4 mb-4" method="get">
+    {#if status === "BOUGHT"}<input type="hidden" name="status" value="BOUGHT" />{/if}
     <label class="form-label fw-semibold" for="household">Household</label>
     <select
       class="form-select"
@@ -57,25 +64,34 @@
 
 {#if householdId}
   {#key householdId}
-    <form class="card card-body mb-4" method="post" action={`${actionQuery}/createItem`} use:enhance={enhanceMutation}>
-      <h2 class="h5 mb-3">Add an item</h2>
-      <div class="row g-3 mb-3">
-        <div class="col-sm-8">
-          <label class="form-label" for="item-name">Name</label>
-          <input class="form-control" id="item-name" name="name" value={feedback?.values?.name ?? ""} required />
+    <details class="card mb-4" open={Boolean(feedback?.values)}>
+      <summary class="fw-semibold text-success-emphasis p-3">Add an item</summary>
+      <form class="card-body border-top d-flex flex-column" method="post" action={`${actionQuery}/createItem`} use:enhance={enhanceMutation}>
+        <div class="row g-3 mb-3">
+          <div class="col-sm-8">
+            <label class="form-label" for="item-name">Name</label>
+            <input class="form-control" id="item-name" name="name" value={feedback?.values?.name ?? ""} required />
+          </div>
+          <div class="col-sm-4">
+            <label class="form-label" for="item-quantity">Quantity (optional)</label>
+            <input class="form-control" id="item-quantity" name="quantity" value={feedback?.values?.quantity ?? ""} />
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="item-notes">Notes (optional)</label>
+            <textarea class="form-control" id="item-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
+          </div>
         </div>
-        <div class="col-sm-4">
-          <label class="form-label" for="item-quantity">Quantity (optional)</label>
-          <input class="form-control" id="item-quantity" name="quantity" value={feedback?.values?.quantity ?? ""} />
-        </div>
-        <div class="col-12">
-          <label class="form-label" for="item-notes">Notes (optional)</label>
-          <textarea class="form-control" id="item-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
-        </div>
-      </div>
-      <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add item</button>
-    </form>
+        <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add item</button>
+      </form>
+    </details>
   {/key}
+
+  <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter shopping items by status" data-sveltekit-reset="false">
+    {#each ["OPEN", "BOUGHT"] as filter (filter)}
+      <a class="btn btn-sm {status === filter ? 'btn-success' : 'btn-outline-secondary'}"
+        href={shoppingQuery(householdId, filter)} aria-current={status === filter ? "true" : undefined}>{filter}</a>
+    {/each}
+  </nav>
 {/if}
 
 {#if error}
@@ -85,7 +101,7 @@
 {:else if !householdId}
   <p class="text-body-secondary mb-0">Select a household to view its shopping list.</p>
 {:else if items.length === 0}
-  <p class="text-body-secondary mb-0">This household has no shopping items yet.</p>
+  <p class="text-body-secondary mb-0">{status === "BOUGHT" ? "There are no bought items yet." : "There are no open items."}</p>
 {:else}
   <ul class="list-group" aria-label="Shopping items">
     {#each items as item (item.id)}

@@ -28,9 +28,10 @@ export async function load({ url }) {
   const requestedHouseholdId = url.searchParams.get("householdId");
   const requestedStatus = url.searchParams.get("status");
   const requestedActingMemberId = url.searchParams.get("actingMemberId");
-  const status = statuses.includes(requestedStatus) ? requestedStatus : "";
+  const filter = requestedStatus === "MINE" || statuses.includes(requestedStatus) ? requestedStatus : "";
+  const status = filter === "MINE" ? "ASSIGNED" : filter || undefined;
   const result = {
-    households: [], householdId: "", status, chores: [], members: [], actingMemberId: "",
+    households: [], householdId: "", filter, chores: [], members: [], actingMemberId: "",
     householdError: "", choresError: "", membersError: "",
   };
 
@@ -48,15 +49,9 @@ export async function load({ url }) {
 
   result.householdId = requestedHouseholdId;
   const [chores, members] = await Promise.allSettled([
-    loadChores(result.householdId, status || undefined),
+    loadChores(result.householdId, status),
     loadMembers(result.householdId),
   ]);
-
-  if (chores.status === "fulfilled") {
-    result.chores = chores.value;
-  } else {
-    result.choresError = "Could not load chores for this household. Please try again.";
-  }
 
   if (members.status === "fulfilled") {
     result.members = members.value;
@@ -65,6 +60,14 @@ export async function load({ url }) {
     }
   } else {
     result.membersError = "Could not load household members. Please try again.";
+  }
+
+  if (chores.status === "fulfilled") {
+    result.chores = filter === "MINE"
+      ? chores.value.filter((chore) => result.actingMemberId && chore.assignedMemberId === result.actingMemberId)
+      : chores.value;
+  } else {
+    result.choresError = "Could not load chores for this household. Please try again.";
   }
 
   return result;

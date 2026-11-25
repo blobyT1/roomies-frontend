@@ -7,25 +7,73 @@
   let { data, form } = $props();
   let { households, householdId, members, actingMemberId, expenses, householdError, membersError, expensesError } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
+  let actingMemberName = $derived(memberNames.get(actingMemberId));
   let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
-  let loading = $derived(navigating.to?.route.id === "/finances");
+  let loading = $derived.by(() => {
+    const destination = navigating.to;
+    return destination?.route.id === "/finances"
+      && ((destination.url.searchParams.get("householdId") ?? "") !== householdId
+        || (destination.url.searchParams.get("actingMemberId") ?? "") !== actingMemberId);
+  });
   let submitting = $state(false);
 
-  let actionQuery = $derived.by(() => {
-    const params = new URLSearchParams({ householdId });
-    if (actingMemberId) params.set("actingMemberId", actingMemberId);
-    return `?${params}&`;
+  const filters = [
+    { id: "all", label: "All", empty: "This household has no recorded expenses yet." },
+    { id: "my-debts", label: "My debts", empty: "You have no open shares to pay." },
+    { id: "owed-to-me", label: "Owed to me", empty: "No open shares are owed to you." },
+    { id: "incomplete", label: "Incomplete", empty: "There are no expenses with open shares." },
+    { id: "completed", label: "Completed", empty: "There are no fully paid expenses." },
+  ];
+
+  let activeFilter = $derived(filters.find(({ id }) => id === page.url.searchParams.get("filter")) ?? filters[0]);
+  let personalFilter = $derived(activeFilter.id === "my-debts" || activeFilter.id === "owed-to-me");
+  let actionQuery = $derived(`${financesQuery(activeFilter.id)}&`);
+  let sharesUnavailable = $derived(expenses.some((expense) => expense.sharesError));
+  let totalsUnavailable = $derived(Boolean(expensesError) || sharesUnavailable);
+
+  let visibleExpenses = $derived.by(() => {
+    switch (activeFilter.id) {
+      case "my-debts":
+      case "owed-to-me": {
+        if (!actingMemberId) return [];
+        const isCreditorView = activeFilter.id === "owed-to-me";
+
+        return expenses.flatMap((expense) => {
+          if (isCreditorView && expense.createdByMemberId !== actingMemberId) return [];
+          const shares = expense.shares.filter((share) => share.status === "OPEN"
+            && (isCreditorView ? share.memberId !== actingMemberId : share.memberId === actingMemberId));
+          return shares.length ? [{ ...expense, shares }] : [];
+        });
+      }
+      case "incomplete":
+        return expenses.filter(({ shares }) => shares.some(({ status }) => status === "OPEN"));
+      case "completed":
+        return expenses.filter(({ shares }) => shares.length > 0 && shares.every(({ status }) => status === "PAID"));
+      default:
+        return expenses;
+    }
   });
 
   let totals = $derived.by(() => {
-    const sum = { OPEN: 0n, PAID: 0n };
+    const household = { OPEN: 0n, PAID: 0n };
+    const member = { OPEN: 0n, PAID: 0n };
     for (const { shares } of expenses) {
       for (const share of shares) {
-        if (Object.hasOwn(sum, share.status)) sum[share.status] += shareCents(share.amountShare);
+        if (!Object.hasOwn(household, share.status)) continue;
+        const cents = shareCents(share.amountShare);
+        household[share.status] += cents;
+        if (share.memberId === actingMemberId) member[share.status] += cents;
       }
     }
-    return sum;
+    return { household, member };
   });
+
+  function financesQuery(filter) {
+    const params = new URLSearchParams({ householdId });
+    if (actingMemberId) params.set("actingMemberId", actingMemberId);
+    if (filter !== "all") params.set("filter", filter);
+    return `?${params}`;
+  }
 
   function enhanceMutation({ cancel }) {
     if (submitting) {
@@ -44,12 +92,26 @@
   }
 </script>
 
+{#snippet totalCards(amounts)}
+  <div class="row g-3">
+    {#each ["OPEN", "PAID"] as status (status)}
+      <div class="col-6">
+        <dl class="card card-body h-100 mb-0">
+          <dt><span class="badge {status === 'PAID' ? 'text-bg-success' : 'text-bg-warning'}">{status}</span></dt>
+          <dd class="fs-4 text-break mb-0 mt-1">{formatCents(amounts[status])}</dd>
+        </dl>
+      </div>
+    {/each}
+  </div>
+{/snippet}
+
 <h1 class="mb-2">Finances</h1>
 <p class="lead mb-4">Manage shared expenses.</p>
 
 {#if households.length > 0}
   <div class="row g-3 mb-4">
     <form class="col-sm-6 col-lg-4" method="get">
+      {#if activeFilter.id !== "all"}<input type="hidden" name="filter" value={activeFilter.id} />{/if}
       <label class="form-label fw-semibold" for="household">Household</label>
       <select class="form-select" id="household" name="householdId" value={householdId}
         onchange={(event) => event.currentTarget.form.requestSubmit()}>
@@ -65,6 +127,7 @@
       {#key householdId}
         <form class="col-sm-6 col-lg-4" method="get">
           <input type="hidden" name="householdId" value={householdId} />
+          {#if activeFilter.id !== "all"}<input type="hidden" name="filter" value={activeFilter.id} />{/if}
           <label class="form-label fw-semibold" for="acting-member">Acting member (development only)</label>
           <select class="form-select" id="acting-member" name="actingMemberId" value={actingMemberId}
             aria-describedby="acting-member-help" onchange={(event) => event.currentTarget.form.requestSubmit()}>
@@ -73,7 +136,7 @@
               <option value={member.id}>{member.name}</option>
             {/each}
           </select>
-          <div class="form-text" id="acting-member-help">Simulates a household member for testing payment confirmation.</div>
+          <div class="form-text" id="acting-member-help">Select a household member to view their totals and filter expenses.</div>
           <noscript><button class="btn btn-secondary mt-2" type="submit">Use this member</button></noscript>
         </form>
       {/key}
@@ -97,49 +160,68 @@
   {:else if !householdId}
     <p class="text-body-secondary">Select a household to view its finances.</p>
   {:else}
-    <section class="mb-4" aria-labelledby="share-totals">
-      <h2 class="h5 mb-3" id="share-totals">Expense share totals</h2>
-      {#if expensesError || expenses.some((expense) => expense.sharesError)}
-        <p class="text-body-secondary">Totals are unavailable until all expense shares can be loaded.</p>
-      {:else}
-        <div class="row g-3">
-          <div class="col-sm-6">
-            <dl class="card card-body h-100 mb-0">
-              <dt><span class="badge text-bg-warning">OPEN</span></dt>
-              <dd class="fs-4 text-break mb-0 mt-1">{formatCents(totals.OPEN)}</dd>
-            </dl>
-          </div>
-          <div class="col-sm-6">
-            <dl class="card card-body h-100 mb-0">
-              <dt><span class="badge text-bg-success">PAID</span></dt>
-              <dd class="fs-4 text-break mb-0 mt-1">{formatCents(totals.PAID)}</dd>
-            </dl>
-          </div>
-        </div>
-      {/if}
-    </section>
+    <div class="row g-4 mb-4">
+      <section class="col-lg-6" aria-labelledby="share-totals">
+        <h2 class="h5 mb-3" id="share-totals">Total expenses of our household</h2>
+        {#if totalsUnavailable}
+          <p class="text-body-secondary">Totals are unavailable until all expense shares can be loaded.</p>
+        {:else}
+          {@render totalCards(totals.household)}
+        {/if}
+      </section>
+
+      <section class="col-lg-6" aria-labelledby="member-share-totals">
+        <h2 class="h5 text-break mb-3" id="member-share-totals">Member expense totals{actingMemberName ? ` for ${actingMemberName}` : ""}</h2>
+        {#if !actingMemberId}
+          <p class="text-body-secondary">Select an acting member to view their own shares.</p>
+        {:else if totalsUnavailable}
+          <p class="text-body-secondary">Member totals are unavailable until all expense shares can be loaded.</p>
+        {:else}
+          {@render totalCards(totals.member)}
+        {/if}
+      </section>
+    </div>
 
     {#if members.length > 0}
       {#key householdId}
-        <CreateExpenseForm {members} values={feedback?.values} action={`${actionQuery}/createExpense`}
-          {submitting} {enhanceMutation} />
+        <details class="card mb-4" open={Boolean(feedback?.values)}>
+          <summary class="fw-semibold text-success-emphasis p-3">Add an expense</summary>
+          <CreateExpenseForm {members} values={feedback?.values} action={`${actionQuery}/createExpense`}
+            {submitting} {enhanceMutation} />
+        </details>
       {/key}
     {:else}
       <p class="text-body-secondary">This household needs a member before an expense can be added.</p>
     {/if}
 
     <h2 class="h5 mb-3">Household expenses</h2>
+    <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter household expenses" data-sveltekit-reset="false">
+      {#each filters as filter (filter.id)}
+        <a class="btn btn-sm {activeFilter.id === filter.id ? 'btn-success' : 'btn-outline-secondary'}"
+          href={financesQuery(filter.id)} aria-current={activeFilter.id === filter.id ? "true" : undefined}>{filter.label}</a>
+      {/each}
+    </nav>
+
     {#if expensesError}
       <p class="alert alert-warning" role="alert">{expensesError}</p>
-    {:else if expenses.length === 0}
-      <p class="text-body-secondary">This household has no recorded expenses yet.</p>
+    {:else if personalFilter && !actingMemberId}
+      <p class="text-body-secondary">Select an acting member to use this filter.</p>
     {:else}
+      {#if activeFilter.id !== "all" && sharesUnavailable}
+        <p class="alert alert-warning" role="alert">Some expense shares could not be loaded. The filtered list may be incomplete.</p>
+      {/if}
+      {#if visibleExpenses.length === 0 && !sharesUnavailable}
+        <p class="text-body-secondary">{activeFilter.empty}</p>
+      {/if}
       <div class="d-grid gap-3">
-        {#each expenses as expense (expense.id)}
+        {#each visibleExpenses as expense (expense.id)}
           <article class="card card-body">
             <div class="d-flex flex-wrap align-items-baseline justify-content-between column-gap-3 mb-2">
               <h3 class="h6 text-break mb-0">{expense.title}</h3>
-              <strong class="text-break">{formatAmount(expense.amount)}</strong>
+              <div class="text-break">
+                {#if personalFilter}<span class="small text-body-secondary me-1">Expense total</span>{/if}
+                <strong>{formatAmount(expense.amount)}</strong>
+              </div>
             </div>
             <div class="d-flex flex-wrap gap-2 column-gap-3 small text-body-secondary">
               <span>Recorded by {memberNames.get(expense.createdByMemberId)}</span>

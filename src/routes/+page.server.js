@@ -6,66 +6,47 @@ const api = axios.create({
   timeout: 10_000,
 });
 
-function indexGroups(data, statuses) {
-  return new Map(data.map((group) => {
-    if (!statuses.includes(group.id) || !Number.isSafeInteger(group.count) || group.count < 0) {
-      throw new Error("Unexpected aggregation group");
-    }
-    return [group.id, group];
-  }));
+function compareDeadlines(first, second) {
+  if (!first.deadline) return second.deadline ? 1 : 0;
+  if (!second.deadline) return -1;
+  return first.deadline.localeCompare(second.deadline);
 }
 
-async function loadChoreOverview(householdId) {
-  try {
-    const { data } = await api.get("/api/chores/aggregation/status", { params: { householdId } });
-    const groups = indexGroups(data, ["OPEN", "ASSIGNED", "DONE"]);
-    const open = groups.get("OPEN")?.count ?? 0;
-    const assigned = groups.get("ASSIGNED")?.count ?? 0;
-    const done = groups.get("DONE")?.count ?? 0;
-    return { choreCounts: { OPEN: open, ASSIGNED: assigned, DONE: done, total: open + assigned + done } };
-  } catch {
-    return { choreError: "Could not load the chore overview. Please try again." };
-  }
+async function loadAssignedChores(householdId, memberId) {
+  const { data } = await api.get("/api/chores", { params: { householdId, status: "ASSIGNED" } });
+  return data.filter((chore) => chore.householdId === householdId
+    && chore.status === "ASSIGNED" && chore.assignedMemberId === memberId)
+    .map(({ id, title, deadline }) => ({ id, title, deadline }))
+    .sort(compareDeadlines);
 }
 
-async function loadMemberOverview(householdId, requestedMemberId) {
-  let members;
-  try {
-    const { data } = await api.get("/api/members", { params: { householdId } });
-    members = data.filter((member) => member.householdId === householdId)
-      .map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { memberError: "Could not load household members. Please try again." };
-  }
-
-  if (!requestedMemberId) return { members };
-  if (!members.some(({ id }) => id === requestedMemberId)) {
-    return { members, memberError: "This member is unavailable in the selected household." };
-  }
-
-  const memberId = requestedMemberId;
-  try {
-    const { data } = await api.get("/api/expense-shares/aggregation/payments", { params: { memberId } });
-    const groups = indexGroups(data, ["OPEN", "PAID"]);
-    const payments = {};
-
-    for (const status of ["OPEN", "PAID"]) {
-      const { count, totalAmount } = groups.get(status) ?? { count: 0, totalAmount: 0 };
-      if (!Number.isFinite(totalAmount)) throw new Error("Unexpected payment total");
-      payments[status] = { count, totalAmount };
+async function loadOpenPayments(memberId, householdMemberIds) {
+  const { data } = await api.get("/api/expense-shares", { params: { memberId } });
+  const shares = data.filter((share) => share.memberId === memberId && share.status === "OPEN");
+  const expenseIds = [...new Set(shares.map(({ expenseId }) => expenseId))];
+  const expenses = new Map(await Promise.all(expenseIds.map(async (expenseId) => {
+    try {
+      const { data: expense } = await api.get(`/api/expenses/${encodeURIComponent(expenseId)}`);
+      if (expense.id === expenseId && householdMemberIds.has(expense.createdByMemberId)) {
+        return [expenseId, { title: expense.title, deadline: expense.deadline }];
+      }
+    } catch {
+      // The open share can still be shown when its expense details are unavailable.
     }
+    return [expenseId, null];
+  })));
 
-    return { members, memberId, payments };
-  } catch {
-    return { members, memberId, paymentError: "Could not load this member’s payment overview. Please try again." };
-  }
+  return shares.map(({ id, expenseId, amountShare }) => {
+    const expense = expenses.get(expenseId);
+    return { id, amountShare, title: expense?.title, deadline: expense?.deadline, expenseUnavailable: !expense };
+  }).sort(compareDeadlines);
 }
 
 export async function load({ url }) {
   const requestedHouseholdId = url.searchParams.get("householdId");
   const requestedMemberId = url.searchParams.get("memberId");
   const result = {
-    households: [], householdId: "", members: [], memberId: "", choreCounts: null, payments: null,
+    households: [], householdId: "", members: [], memberId: "", chores: [], payments: [],
     householdError: "", choreError: "", memberError: "", paymentError: "",
   };
 
@@ -73,18 +54,40 @@ export async function load({ url }) {
     const { data } = await api.get("/api/households");
     result.households = data.map(({ id, name }) => ({ id, name }));
   } catch {
-    return { ...result, householdError: "Could not load households. Please try again." };
+    return { ...result, householdError: "Die Haushalte konnten nicht geladen werden." };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) return result;
   if (!result.households.some(({ id }) => id === requestedHouseholdId)) {
-    return { ...result, householdError: "This household is unavailable. Select another household." };
+    return { ...result, householdError: "Dieser Haushalt ist nicht verfügbar. Wähle einen anderen Haushalt." };
   }
 
-  const [choreOverview, memberOverview] = await Promise.all([
-    loadChoreOverview(requestedHouseholdId),
-    loadMemberOverview(requestedHouseholdId, requestedMemberId),
+  result.householdId = requestedHouseholdId;
+  try {
+    const { data } = await api.get("/api/members", { params: { householdId: result.householdId } });
+    result.members = data.filter((member) => member.householdId === result.householdId)
+      .map(({ id, name }) => ({ id, name }));
+  } catch {
+    return { ...result, memberError: "Die Mitglieder konnten nicht geladen werden." };
+  }
+
+  if (!requestedMemberId) return result;
+  const householdMemberIds = new Set(result.members.map(({ id }) => id));
+  if (!householdMemberIds.has(requestedMemberId)) {
+    return { ...result, memberError: "Dieses Mitglied gehört nicht zum ausgewählten Haushalt." };
+  }
+
+  result.memberId = requestedMemberId;
+  const [chores, payments] = await Promise.allSettled([
+    loadAssignedChores(result.householdId, result.memberId),
+    loadOpenPayments(result.memberId, householdMemberIds),
   ]);
 
-  return { ...result, householdId: requestedHouseholdId, ...choreOverview, ...memberOverview };
+  if (chores.status === "fulfilled") result.chores = chores.value;
+  else result.choreError = "Deine Chores konnten nicht geladen werden.";
+
+  if (payments.status === "fulfilled") result.payments = payments.value;
+  else result.paymentError = "Deine offenen Zahlungen konnten nicht geladen werden.";
+
+  return result;
 }

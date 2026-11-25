@@ -28,9 +28,8 @@
   }
 </script>
 
-<form class="card card-body mb-4" method="post" {action} use:enhance={enhanceMutation}
+<form class="card-body border-top d-flex flex-column" method="post" {action} use:enhance={enhanceMutation}
   onreset={() => { draftAmount = ""; draftMemberIds = []; }}>
-  <h2 class="h5 mb-3">Add an expense</h2>
   <div class="row g-3 mb-3">
     <div class="col-md-8">
       <label class="form-label" for="expense-title">Title</label>

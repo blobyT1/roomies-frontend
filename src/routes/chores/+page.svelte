@@ -3,14 +3,15 @@
   import { page } from "$app/state";
 
   let { data, form } = $props();
-  let { households, householdId, status, chores, members, actingMemberId, householdError, choresError, membersError } = $derived(data);
+  let { households, householdId, filter, chores, members, actingMemberId, householdError, choresError, membersError } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
   let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
-  let actionQuery = $derived(`${viewQuery(householdId, status, actingMemberId)}&`);
+  let actionQuery = $derived(`${viewQuery(householdId, filter, actingMemberId)}&`);
   let submitting = $state(false);
 
   const filters = [
     { label: "All", value: "" },
+    { label: "My assigned chores", value: "MINE" },
     { label: "OPEN", value: "OPEN" },
     { label: "ASSIGNED", value: "ASSIGNED" },
     { label: "DONE", value: "DONE" },
@@ -51,7 +52,7 @@
 {#if households.length > 0}
   <div class="row g-3 mb-4">
     <form class="col-sm-6 col-lg-4" method="get">
-      {#if status}<input type="hidden" name="status" value={status} />{/if}
+      {#if filter}<input type="hidden" name="status" value={filter} />{/if}
       <label class="form-label fw-semibold" for="household">Household</label>
       <select class="form-select" id="household" name="householdId" value={householdId}
         onchange={(event) => event.currentTarget.form.requestSubmit()}>
@@ -67,7 +68,7 @@
       {#key householdId}
         <form class="col-sm-6 col-lg-4" method="get">
           <input type="hidden" name="householdId" value={householdId} />
-          {#if status}<input type="hidden" name="status" value={status} />{/if}
+          {#if filter}<input type="hidden" name="status" value={filter} />{/if}
           <label class="form-label fw-semibold" for="acting-member">Acting member (development only)</label>
           <select class="form-select" id="acting-member" name="actingMemberId" value={actingMemberId}
             aria-describedby="acting-member-help" disabled={members.length === 0}
@@ -105,45 +106,51 @@
   {/if}
 
   {#key householdId}
-    <form class="card card-body mb-4" method="post" action={`${actionQuery}/createChore`} use:enhance={enhanceMutation}>
-      <h2 class="h5 mb-3">Add a chore</h2>
-      <div class="row g-3 mb-3">
-        <div class="col-lg-6">
-          <label class="form-label" for="chore-title">Title</label>
-          <input class="form-control" id="chore-title" name="title" value={feedback?.values?.title ?? ""} required />
+    <details class="card mb-4" open={Boolean(feedback?.values)}>
+      <summary class="fw-semibold text-success-emphasis p-3">Add a chore</summary>
+      <form class="card-body border-top d-flex flex-column" method="post" action={`${actionQuery}/createChore`} use:enhance={enhanceMutation}>
+        <div class="row g-3 mb-3">
+          <div class="col-lg-6">
+            <label class="form-label" for="chore-title">Title</label>
+            <input class="form-control" id="chore-title" name="title" value={feedback?.values?.title ?? ""} required />
+          </div>
+          <div class="col-sm-6 col-lg-3">
+            <label class="form-label" for="chore-points">Points</label>
+            <input class="form-control" id="chore-points" name="points" type="number" min="1" max="2147483647" step="1"
+              value={feedback?.values?.points ?? ""} required />
+          </div>
+          <div class="col-sm-6 col-lg-3">
+            <label class="form-label" for="chore-deadline">Deadline</label>
+            <input class="form-control" id="chore-deadline" name="deadline" type="date" max="9999-12-31"
+              value={feedback?.values?.deadline ?? ""} required />
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="chore-notes">Notes (optional)</label>
+            <textarea class="form-control" id="chore-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
+          </div>
         </div>
-        <div class="col-sm-6 col-lg-3">
-          <label class="form-label" for="chore-points">Points</label>
-          <input class="form-control" id="chore-points" name="points" type="number" min="1" max="2147483647" step="1"
-            value={feedback?.values?.points ?? ""} required />
-        </div>
-        <div class="col-sm-6 col-lg-3">
-          <label class="form-label" for="chore-deadline">Deadline</label>
-          <input class="form-control" id="chore-deadline" name="deadline" type="date" max="9999-12-31"
-            value={feedback?.values?.deadline ?? ""} required />
-        </div>
-        <div class="col-12">
-          <label class="form-label" for="chore-notes">Notes (optional)</label>
-          <textarea class="form-control" id="chore-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
-        </div>
-      </div>
-      <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add chore</button>
-    </form>
+        <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add chore</button>
+      </form>
+    </details>
   {/key}
 
   <h2 class="h5 mb-3">Household chores</h2>
-  <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter chores by status">
-    {#each filters as filter (filter.value)}
-      <a class="btn btn-sm {status === filter.value ? 'btn-success' : 'btn-outline-secondary'}"
-        aria-current={status === filter.value ? "true" : undefined}
-        href={viewQuery(householdId, filter.value, actingMemberId)}>{filter.label}</a>
+  <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter chores" data-sveltekit-reset="false">
+    {#each filters as option (option.value)}
+      <a class="btn btn-sm {filter === option.value ? 'btn-success' : 'btn-outline-secondary'}"
+        aria-current={filter === option.value ? "true" : undefined}
+        href={viewQuery(householdId, option.value, actingMemberId)}>{option.label}</a>
     {/each}
   </nav>
 
-  {#if choresError}
+  {#if filter === "MINE" && !actingMemberId}
+    <p class="text-body-secondary">Select an acting member to view their assigned chores.</p>
+  {:else if choresError}
     <p class="alert alert-warning" role="alert">{choresError}</p>
   {:else if chores.length === 0}
-    <p class="text-body-secondary">{status ? "No chores match this status." : "This household has no chores yet."}</p>
+    <p class="text-body-secondary">
+      {filter === "MINE" ? "You have no assigned chores." : filter ? "No chores match this status." : "This household has no chores yet."}
+    </p>
   {:else}
     <ul class="list-group" aria-label="Household chores">
       {#each chores as chore (chore.id)}
