@@ -1,9 +1,14 @@
 <script>
   import { enhance } from "$app/forms";
   import { page } from "$app/state";
+  import CreateChoreForm from "./CreateChoreForm.svelte";
+  import { weekdays } from "./weekdays.js";
 
   let { data, form } = $props();
-  let { households, householdId, filter, chores, members, actingMemberId, householdError, choresError, membersError } = $derived(data);
+  let {
+    households, householdId, filter, chores, rotations, members, actingMemberId,
+    householdError, choresError, rotationsError, membersError,
+  } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
   let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
   let actionQuery = $derived(`${viewQuery(householdId, filter, actingMemberId)}&`);
@@ -108,31 +113,69 @@
   {#key householdId}
     <details class="card mb-4" open={Boolean(feedback?.values)}>
       <summary class="fw-semibold roomies-accent-text p-3">Add a chore</summary>
-      <form class="card-body border-top d-flex flex-column" method="post" action={`${actionQuery}/createChore`} use:enhance={enhanceMutation}>
-        <div class="row g-3 mb-3">
-          <div class="col-lg-6">
-            <label class="form-label" for="chore-title">Title</label>
-            <input class="form-control" id="chore-title" name="title" value={feedback?.values?.title ?? ""} required />
-          </div>
-          <div class="col-sm-6 col-lg-3">
-            <label class="form-label" for="chore-points">Points</label>
-            <input class="form-control" id="chore-points" name="points" type="number" min="1" max="2147483647" step="1"
-              value={feedback?.values?.points ?? ""} required />
-          </div>
-          <div class="col-sm-6 col-lg-3">
-            <label class="form-label" for="chore-deadline">Deadline</label>
-            <input class="form-control" id="chore-deadline" name="deadline" type="date" max="9999-12-31"
-              value={feedback?.values?.deadline ?? ""} required />
-          </div>
-          <div class="col-12">
-            <label class="form-label" for="chore-notes">Notes (optional)</label>
-            <textarea class="form-control" id="chore-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
-          </div>
-        </div>
-        <button class="btn btn-roomies align-self-start" type="submit" disabled={submitting}>Add chore</button>
-      </form>
+      <CreateChoreForm {members} values={feedback?.values} action={`${actionQuery}/createChore`} {submitting} {enhanceMutation} />
     </details>
   {/key}
+
+  <details class="card mb-4" open={Boolean(rotationsError)} aria-labelledby="weekly-rotations">
+    <summary class="fw-semibold roomies-accent-text p-3" id="weekly-rotations">Recurring chores</summary>
+    <div class="card-body border-top">
+      {#if rotationsError}
+        <p class="alert alert-warning mb-0" role="alert">{rotationsError}</p>
+      {:else if rotations.length === 0}
+        <p class="text-body-secondary mb-0">This household has no weekly rotations yet.</p>
+      {:else}
+        <div class="row row-cols-1 row-cols-lg-2 g-3">
+          {#each rotations as rotation (rotation.id)}
+            <div class="col">
+              <article class="card card-body h-100 p-3">
+                <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 mb-1">
+                  <h3 class="h6 text-break mb-0">{rotation.title}</h3>
+                  <span class="badge {rotation.active ? 'text-bg-success' : 'text-bg-secondary'}">{rotation.active ? "Active" : "Inactive"}</span>
+                </div>
+                <p class="text-body-secondary mb-2">Every {weekdays[rotation.weekday]} · {rotation.points} {rotation.points === 1 ? "point" : "points"}</p>
+
+                <div class="row g-2">
+                  <dl class="col-sm-6 mb-0">
+                    <dt>{rotation.currentChoreId ? "Scheduled date" : "Next scheduled date"}</dt>
+                    <dd class="mb-1"><time datetime={rotation.nextDueDate}>{rotation.nextDueDate}</time></dd>
+                    {#if rotation.active}
+                      <dt>{rotation.currentChoreId ? "Next up after current" : "Next up"}</dt>
+                      <dd class="text-break mb-0">{memberNames.get(rotation.nextMemberId) ?? "Unavailable member"}</dd>
+                    {/if}
+                  </dl>
+                  <dl class="col-sm-6 mb-0">
+                    <dt>Rotation order</dt>
+                    <dd class="mb-0">
+                      <ol class="mb-0 ps-4">
+                        {#each rotation.orderedMemberIds as id (id)}
+                          <li class="text-break">{memberNames.get(id) ?? "Unavailable member"}</li>
+                        {/each}
+                      </ol>
+                    </dd>
+                  </dl>
+                </div>
+
+                <p class="text-body-secondary text-break border-top pt-2 mt-2 mb-0">
+                  {#if rotation.currentChore}
+                    <span class="fw-semibold">Current occurrence</span> · {rotation.currentChore.title}
+                    {#if rotation.currentChore.assignedMemberId}
+                      · {memberNames.get(rotation.currentChore.assignedMemberId) ?? "Unavailable member"}
+                    {/if}
+                    <span class="badge {statusColors[rotation.currentChore.status] ?? 'text-bg-secondary'}">{rotation.currentChore.status}</span>
+                  {:else if rotation.currentChoreId}
+                    Current occurrence details are unavailable.
+                  {:else}
+                    No current assignment.
+                  {/if}
+                </p>
+              </article>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  </details>
 
   <h2 class="h5 mb-3">Household chores</h2>
   <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter chores" data-sveltekit-reset="false">
@@ -157,7 +200,10 @@
         <li class="list-group-item py-3">
           <div class="d-flex align-items-start justify-content-between gap-3">
             <h3 class="h6 text-break mb-2">{chore.title}</h3>
-            <span class="badge {statusColors[chore.status] ?? 'text-bg-secondary'}">{chore.status}</span>
+            <div class="d-flex flex-wrap justify-content-end gap-1">
+              {#if chore.rotationId}<span class="badge roomies-tint roomies-accent-text">Recurring</span>{/if}
+              <span class="badge {statusColors[chore.status] ?? 'text-bg-secondary'}">{chore.status}</span>
+            </div>
           </div>
           <div class="d-flex flex-wrap gap-2 column-gap-3 small text-body-secondary">
             <span>{chore.points} {chore.points === 1 ? "point" : "points"}</span>
