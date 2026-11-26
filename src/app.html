@@ -1,9 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bs-theme="light" data-roomies-palette="green">
 
 <head>
 	<meta charset="utf-8" />
 	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<script>
+		try {
+			const preferences = JSON.parse(localStorage.getItem('roomies-theme'));
+			if (preferences && ['light', 'dark'].includes(preferences.mode)
+				&& ['green', 'blue', 'yellow', 'red', 'orange', 'violet'].includes(preferences.palette)) {
+				const { dataset } = document.documentElement;
+				dataset.bsTheme = preferences.mode;
+				dataset.roomiesPalette = preferences.palette;
+			}
+		} catch {
+			// Keep the HTML defaults when storage is unavailable or corrupt.
+		}
+	</script>
 	<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"
 		integrity="sha384-T3c6CoIi6uLrA9TneNEoa7RxnatzjcDSCmG1MXxSR1GAsXEV/Dwwykc2MPK8M2HN" crossorigin="anonymous">
 	<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"

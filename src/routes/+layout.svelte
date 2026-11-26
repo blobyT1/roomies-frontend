@@ -1,9 +1,32 @@
 <script>
+  import { onMount } from "svelte";
   import { page } from "$app/state";
   import favicon from "#lib/assets/favicon.svg";
   import "./styles.css";
 
   let { children } = $props();
+  let mode = $state("light");
+  let palette = $state("green");
+
+  const palettes = ["Green", "Blue", "Yellow", "Red", "Orange", "Violet"];
+
+  onMount(() => {
+    const { bsTheme, roomiesPalette } = document.documentElement.dataset;
+    mode = bsTheme;
+    palette = roomiesPalette;
+  });
+
+  function applyTheme() {
+    const { dataset } = document.documentElement;
+    dataset.bsTheme = mode;
+    dataset.roomiesPalette = palette;
+
+    try {
+      localStorage.setItem("roomies-theme", JSON.stringify({ mode, palette }));
+    } catch {
+      // The selected theme still works for this visit when storage is blocked.
+    }
+  }
 
   const navigation = [
     { label: "Dashboard", href: "/" },
@@ -20,7 +43,7 @@
   <link rel="icon" href={favicon} />
 </svelte:head>
 
-<nav class="navbar navbar-expand-lg bg-white border-bottom roomies-navbar" aria-label="Main navigation">
+<nav class="navbar navbar-expand-lg border-bottom roomies-navbar" aria-label="Main navigation">
   <div class="container">
     <a class="navbar-brand fw-bold me-lg-4" href="/">roomies.</a>
     <button
@@ -48,6 +71,22 @@
           </li>
         {/each}
       </ul>
+      <div class="d-flex flex-wrap gap-2 ms-lg-auto flex-shrink-0 pt-2 pb-2 py-lg-0" role="group" aria-label="Theme settings">
+        <label class="visually-hidden" for="roomies-theme-mode">Appearance</label>
+        <select id="roomies-theme-mode" class="form-select form-select-sm w-auto" value={mode}
+          onchange={(event) => { mode = event.currentTarget.value; applyTheme(); }}>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+
+        <label class="visually-hidden" for="roomies-theme-palette">Color palette</label>
+        <select id="roomies-theme-palette" class="form-select form-select-sm w-auto" value={palette}
+          onchange={(event) => { palette = event.currentTarget.value; applyTheme(); }}>
+          {#each palettes as label (label)}
+            <option value={label.toLowerCase()}>{label}</option>
+          {/each}
+        </select>
+      </div>
     </div>
   </div>
 </nav>

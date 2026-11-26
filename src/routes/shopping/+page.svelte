@@ -65,7 +65,7 @@
 {#if householdId}
   {#key householdId}
     <details class="card mb-4" open={Boolean(feedback?.values)}>
-      <summary class="fw-semibold text-success-emphasis p-3">Add an item</summary>
+      <summary class="fw-semibold roomies-accent-text p-3">Add an item</summary>
       <form class="card-body border-top d-flex flex-column" method="post" action={`${actionQuery}/createItem`} use:enhance={enhanceMutation}>
         <div class="row g-3 mb-3">
           <div class="col-sm-8">
@@ -81,14 +81,14 @@
             <textarea class="form-control" id="item-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
           </div>
         </div>
-        <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add item</button>
+        <button class="btn btn-roomies align-self-start" type="submit" disabled={submitting}>Add item</button>
       </form>
     </details>
   {/key}
 
   <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter shopping items by status" data-sveltekit-reset="false">
     {#each ["OPEN", "BOUGHT"] as filter (filter)}
-      <a class="btn btn-sm {status === filter ? 'btn-success' : 'btn-outline-secondary'}"
+      <a class="btn btn-sm {status === filter ? 'btn-roomies' : 'btn-outline-secondary'}"
         href={shoppingQuery(householdId, filter)} aria-current={status === filter ? "true" : undefined}>{filter}</a>
     {/each}
   </nav>
@@ -122,7 +122,7 @@
             <form method="post" action={`${actionQuery}/buyItem`} use:enhance={enhanceMutation}>
               <input type="hidden" name="itemId" value={item.id} />
               <button
-                class="btn btn-sm btn-outline-success"
+                class="btn btn-sm btn-outline-roomies"
                 type="submit"
                 aria-label={`Mark as Bought — ${item.name}`}
                 disabled={submitting}

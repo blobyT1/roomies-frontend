@@ -4,17 +4,27 @@
 
   let { data } = $props();
   let {
-    households, householdId, members, memberId, chores, payments,
-    householdError, choreError, memberError, paymentError,
+    households, householdId, members, memberId, chores, shoppingItems, payments,
+    householdError, choreError, memberError, shoppingError, paymentError,
   } = $derived(data);
   let selectedMember = $derived(members.find(({ id }) => id === memberId));
   let loading = $derived(navigating.to?.route.id === "/");
+  let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, actingMemberId: memberId, status: "MINE" })}`);
+  let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
+  let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, actingMemberId: memberId, filter: "my-debts" })}`);
 
   function formatDeadline(deadline) {
     const [year, month, day] = deadline.split("-");
     return `${day}.${month}.${year}`;
   }
 </script>
+
+{#snippet sectionHeading(id, title, href, linkLabel)}
+  <div class="d-flex flex-wrap align-items-baseline gap-2 column-gap-3 mb-3">
+    <h2 class="h5 mb-0" {id}>{title}</h2>
+    <a class="roomies-link small" {href}>{linkLabel}</a>
+  </div>
+{/snippet}
 
 <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
   <h1 class="display-5 fw-semibold text-break mb-0">
@@ -64,66 +74,92 @@
     <p class="text-body-secondary">Es sind noch keine Haushalte vorhanden.</p>
   {:else if !householdId}
     <p class="text-body-secondary">Wähle einen Haushalt aus.</p>
-  {:else if memberError}
-    <p class="alert alert-warning" role="alert">{memberError}</p>
-  {:else if members.length === 0}
-    <p class="text-body-secondary">In diesem Haushalt gibt es noch keine Mitglieder.</p>
-  {:else if !selectedMember}
-    <p class="text-body-secondary">Wähle ein Mitglied aus, um seine Chores und offenen Zahlungen zu sehen.</p>
   {:else}
-    <div class="row g-4">
-      <section class="col-lg-6" aria-labelledby="chore-overview">
-        <h2 class="h5 mb-3" id="chore-overview">Deine zugewiesenen Chores</h2>
-        {#if choreError}
-          <p class="alert alert-warning" role="alert">{choreError}</p>
-        {:else if chores.length === 0}
-          <p class="text-body-secondary">Du hast keine zugewiesenen Chores.</p>
-        {:else}
-          <ul class="list-group" aria-labelledby="chore-overview">
-            {#each chores as chore (chore.id)}
-              <li class="list-group-item px-3 py-3">
-                <strong class="d-block text-break">{chore.title}</strong>
-                <div class="text-body-secondary">
-                  {#if chore.deadline}
-                    Fällig am <time datetime={chore.deadline}>{formatDeadline(chore.deadline)}</time>
-                  {:else}
-                    Keine Frist hinterlegt
-                  {/if}
-                </div>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
+    {#if memberError}
+      <p class="alert alert-warning" role="alert">{memberError}</p>
+    {:else if members.length === 0}
+      <p class="text-body-secondary">In diesem Haushalt gibt es noch keine Mitglieder.</p>
+    {:else if !selectedMember}
+      <p class="text-body-secondary">Wähle ein Mitglied aus, um seine Chores und offenen Zahlungen zu sehen.</p>
+    {/if}
 
-      <section class="col-lg-6" aria-labelledby="payment-overview">
-        <h2 class="h5 mb-3" id="payment-overview">Deine offenen Zahlungen</h2>
-        {#if paymentError}
-          <p class="alert alert-warning" role="alert">{paymentError}</p>
-        {:else if payments.length === 0}
-          <p class="text-body-secondary">Du hast keine offenen Zahlungen.</p>
-        {:else}
-          <ul class="list-group" aria-labelledby="payment-overview">
-            {#each payments as payment (payment.id)}
-              <li class="list-group-item px-3 py-3">
-                <div class="d-flex flex-wrap justify-content-between column-gap-3">
-                  <strong class="text-break">{payment.title ?? "Zahlungsanteil"}</strong>
-                  <span class="fw-semibold text-break">{formatAmount(payment.amountShare)}</span>
-                </div>
-                <div class="text-body-secondary">
-                  {#if payment.deadline}
-                    Fällig am <time datetime={payment.deadline}>{formatDeadline(payment.deadline)}</time>
-                  {:else if payment.expenseUnavailable}
-                    Ausgabendetails derzeit nicht verfügbar
-                  {:else}
-                    Keine Frist hinterlegt
-                  {/if}
-                </div>
-              </li>
-            {/each}
-          </ul>
+    <div class="row g-4">
+      <div class="col-lg-6 d-flex flex-column gap-4">
+        {#if selectedMember}
+          <section aria-labelledby="chore-overview">
+            {@render sectionHeading("chore-overview", "Deine zugewiesenen Chores", choresHref, "Go to Chores")}
+            {#if choreError}
+              <p class="alert alert-warning" role="alert">{choreError}</p>
+            {:else if chores.length === 0}
+              <p class="text-body-secondary">Du hast keine zugewiesenen Chores.</p>
+            {:else}
+              <ul class="list-group" aria-labelledby="chore-overview">
+                {#each chores as chore (chore.id)}
+                  <li class="list-group-item px-3 py-3">
+                    <strong class="d-block text-break">{chore.title}</strong>
+                    <div class="text-body-secondary">
+                      {#if chore.deadline}
+                        Fällig am <time datetime={chore.deadline}>{formatDeadline(chore.deadline)}</time>
+                      {:else}
+                        Keine Frist hinterlegt
+                      {/if}
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
         {/if}
-      </section>
+
+        <section aria-labelledby="shopping-overview">
+          {@render sectionHeading("shopping-overview", "Einkaufsliste des Haushalts", shoppingHref, "Go to Shopping List")}
+          {#if shoppingError}
+            <p class="alert alert-warning" role="alert">{shoppingError}</p>
+          {:else if shoppingItems.length === 0}
+            <p class="text-body-secondary">Es gibt keine offenen Artikel.</p>
+          {:else}
+            <ul class="list-group" aria-labelledby="shopping-overview">
+              {#each shoppingItems as item (item.id)}
+                <li class="list-group-item text-break px-3 py-3">
+                  <strong>{item.name}</strong>
+                  {#if item.quantity?.trim()}<span class="text-body-secondary ms-2">{item.quantity}</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      </div>
+
+      {#if selectedMember}
+        <section class="col-lg-6" aria-labelledby="payment-overview">
+          {@render sectionHeading("payment-overview", "Deine offenen Zahlungen", financesHref, "Go to Finances")}
+          {#if paymentError}
+            <p class="alert alert-warning" role="alert">{paymentError}</p>
+          {:else if payments.length === 0}
+            <p class="text-body-secondary">Du hast keine offenen Zahlungen.</p>
+          {:else}
+            <ul class="list-group" aria-labelledby="payment-overview">
+              {#each payments as payment (payment.id)}
+                <li class="list-group-item px-3 py-3">
+                  <div class="d-flex flex-wrap justify-content-between column-gap-3">
+                    <strong class="text-break">{payment.title ?? "Zahlungsanteil"}</strong>
+                    <span class="fw-semibold text-break">{formatAmount(payment.amountShare)}</span>
+                  </div>
+                  <div class="text-body-secondary">
+                    {#if payment.deadline}
+                      Fällig am <time datetime={payment.deadline}>{formatDeadline(payment.deadline)}</time>
+                    {:else if payment.expenseUnavailable}
+                      Ausgabendetails derzeit nicht verfügbar
+                    {:else}
+                      Keine Frist hinterlegt
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+      {/if}
     </div>
   {/if}
 </div>

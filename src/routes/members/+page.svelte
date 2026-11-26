@@ -53,23 +53,25 @@
 
   {#if householdId}
     {#key householdId}
-      <form class="card card-body mb-4" method="post" action={`?householdId=${encodeURIComponent(householdId)}&/createMember`}
-        use:enhance={enhanceMemberForm}>
-        <h2 class="h5 mb-3">Add a member</h2>
-        <div class="row g-3 mb-3">
-          <div class="col-md-6">
-            <label class="form-label" for="member-name">Name</label>
-            <input class="form-control" id="member-name" name="name" value={feedback?.values?.name ?? ""} required />
+      <details class="card mb-4" open={Boolean(feedback?.values)}>
+        <summary class="fw-semibold roomies-accent-text p-3">Add a member</summary>
+        <form class="card-body border-top d-flex flex-column" method="post" action={`?householdId=${encodeURIComponent(householdId)}&/createMember`}
+          use:enhance={enhanceMemberForm}>
+          <div class="row g-3 mb-3">
+            <div class="col-md-6">
+              <label class="form-label" for="member-name">Name</label>
+              <input class="form-control" id="member-name" name="name" value={feedback?.values?.name ?? ""} required />
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="member-email">Email</label>
+              <input class="form-control" id="member-email" name="email" type="email" value={feedback?.values?.email ?? ""} required />
+            </div>
           </div>
-          <div class="col-md-6">
-            <label class="form-label" for="member-email">Email</label>
-            <input class="form-control" id="member-email" name="email" type="email" value={feedback?.values?.email ?? ""} required />
-          </div>
-        </div>
-        <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>
-          {submitting ? "Adding member…" : "Add member"}
-        </button>
-      </form>
+          <button class="btn btn-roomies align-self-start" type="submit" disabled={submitting}>
+            {submitting ? "Adding member…" : "Add member"}
+          </button>
+        </form>
+      </details>
     {/key}
   {/if}
 
@@ -91,7 +93,7 @@
               <strong class="d-block">{member.name}</strong>
               <div class="small text-body-secondary">{member.email}</div>
             </div>
-            <span class="badge {member.role === 'ADMIN' ? 'text-bg-success' : 'text-bg-secondary'}">{member.role}</span>
+            <span class="badge {member.role === 'ADMIN' ? 'roomies-tint roomies-accent-text' : 'text-bg-secondary'}">{member.role}</span>
           </li>
         {/each}
       </ul>

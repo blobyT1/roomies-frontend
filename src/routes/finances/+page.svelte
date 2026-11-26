@@ -185,7 +185,7 @@
     {#if members.length > 0}
       {#key householdId}
         <details class="card mb-4" open={Boolean(feedback?.values)}>
-          <summary class="fw-semibold text-success-emphasis p-3">Add an expense</summary>
+          <summary class="fw-semibold roomies-accent-text p-3">Add an expense</summary>
           <CreateExpenseForm {members} values={feedback?.values} action={`${actionQuery}/createExpense`}
             {submitting} {enhanceMutation} />
         </details>
@@ -197,7 +197,7 @@
     <h2 class="h5 mb-3">Household expenses</h2>
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter household expenses" data-sveltekit-reset="false">
       {#each filters as filter (filter.id)}
-        <a class="btn btn-sm {activeFilter.id === filter.id ? 'btn-success' : 'btn-outline-secondary'}"
+        <a class="btn btn-sm {activeFilter.id === filter.id ? 'btn-roomies' : 'btn-outline-secondary'}"
           href={financesQuery(filter.id)} aria-current={activeFilter.id === filter.id ? "true" : undefined}>{filter.label}</a>
       {/each}
     </nav>
@@ -252,7 +252,7 @@
                         <form method="post" action={`${actionQuery}/confirmPayment`} use:enhance={enhanceMutation}>
                           <input type="hidden" name="expenseId" value={expense.id} />
                           <input type="hidden" name="shareId" value={share.id} />
-                          <button type="submit" class="btn btn-sm btn-outline-success" disabled={submitting}
+                          <button type="submit" class="btn btn-sm btn-outline-roomies" disabled={submitting}
                             aria-label={`Confirm Payment for ${expense.title}`}>Confirm Payment</button>
                         </form>
                       {/if}

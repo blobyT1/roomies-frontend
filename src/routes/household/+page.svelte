@@ -57,7 +57,7 @@
       <ul class="list-group">
         {#each households as household (household.id)}
           <li class="list-group-item p-0">
-            <a class="d-block p-3 text-decoration-none {selected?.id === household.id ? 'bg-success-subtle text-success-emphasis' : 'text-body'}"
+            <a class="d-block p-3 text-decoration-none {selected?.id === household.id ? 'roomies-tint roomies-accent-text' : 'text-body'}"
               href={`${householdQuery(household.id)}#household-details`} aria-current={selected?.id === household.id ? "true" : undefined}>
               <strong class="d-block text-break">{household.name}</strong>
               <span class="small text-body-secondary text-break">{household.address}, {household.place}</span>
@@ -80,7 +80,7 @@
           <dt class="col-sm-4">Place</dt>
           <dd class="col-sm-8 text-break">{selected.place}</dd>
         </dl>
-        <a class="btn btn-outline-success align-self-start" href={`/members${householdQuery(selected.id)}`}>View members</a>
+        <a class="btn btn-outline-roomies align-self-start" href={`/members${householdQuery(selected.id)}`}>View members</a>
       </section>
     {:else if !error && householdId}
       <p class="alert alert-warning" role="alert">This household is unavailable. Select another household.</p>
@@ -102,7 +102,7 @@
         <label class="form-label" for="household-place">Place</label>
         <input class="form-control" id="household-place" name="place" value={feedback?.values?.place ?? ""} required />
       </div>
-      <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>
+      <button class="btn btn-roomies align-self-start" type="submit" disabled={submitting}>
         {submitting ? "Adding household…" : "Add household"}
       </button>
     </form>
