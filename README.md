@@ -12,12 +12,37 @@ npm install
 
 Falls noch keine `.env` existiert, kopiere `.env.example` nach `.env` und konfiguriere darin die Backend-Adresse über `API_BASE_URL`.
 
+### Auth0 Universal Login
+
+Ergänze in deiner `.env` die Werte aus `.env.example`. Verwende die Domain ohne `https://`, die Client ID und das Client Secret der Auth0-Anwendung **Roomies Web App**. Die Anwendung verwendet **Client Secret (Post)**. Die Audience ist `https://api.roomies.example`. Die lokalen URLs müssen mit den Auth0-Einstellungen übereinstimmen.
+
+- Allowed Callback URL und `AUTH0_REDIRECT_URI` verwenden `http://localhost:5173/auth/callback`.
+- Allowed Logout URL und `AUTH0_POST_LOGOUT_REDIRECT_URI` verwenden `http://localhost:5173`.
+- Allowed Web Origin verwendet `http://localhost:5173`.
+
+Erzeuge den separaten Sitzungsschlüssel für `AUTH_SESSION_SECRET`:
+
+```sh
+node -p "require('node:crypto').randomBytes(32).toString('base64url')"
+```
+
+Setze in einer Produktionseinrichtung die entsprechenden HTTPS-URLs und verwende auf allen Instanzen desselben Deployments denselben Sitzungsschlüssel. Ein Schlüsselwechsel meldet bestehende Sitzungen ab. Die Sitzung läuft spätestens nach acht Stunden oder beim früheren Ablauf eines Tokens ab und erfordert dann eine erneute Anmeldung.
+
 ## Entwicklung
 
 ```sh
 npm run dev
 ```
 
-Öffne die im Terminal angezeigte Adresse, normalerweise `http://localhost:5173`. Das Dashboard und die Roomies-Platzhalterseiten funktionieren ohne laufendes Backend. Für die Einkaufsliste unter `/shopping` muss das Roomies-Backend an der in `.env` konfigurierten Adresse laufen. Wähle auf der Seite einen Haushalt aus, um seine Einkaufsliste zu sehen, Einträge hinzuzufügen und sie als gekauft zu markieren.
+Öffne `http://localhost:5173`. Die öffentliche Startseite und die Auth0-Anmeldung funktionieren ohne laufendes Spring-Boot-Backend. Für die Daten auf dem Dashboard und den Fachseiten muss das Backend unter `API_BASE_URL` erreichbar sein. Die bestehende Auswahl des Haushalts und des Mitglieds steht nach der Anmeldung weiterhin zur Verfügung.
 
-Den Produktions-Build kannst du mit `npm run build` prüfen.
+Die Authentifizierung gilt für die SvelteKit-Seiten und deren Form Actions. JWT-Prüfung im Spring-Boot-Backend, das Weiterleiten des API-Tokens und die Zuordnung zu Rolle und Haushalt folgen separat.
+
+## Build und Authentifizierungstests
+
+```sh
+npm run build
+npm run test:auth
+```
+
+Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und Backend. Sie benötigen keine Zugangsdaten.

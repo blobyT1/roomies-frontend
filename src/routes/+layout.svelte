@@ -4,7 +4,7 @@
   import favicon from "#lib/assets/favicon.svg";
   import "./styles.css";
 
-  let { children } = $props();
+  let { data, children } = $props();
   let mode = $state("light");
   let palette = $state("green");
 
@@ -43,7 +43,7 @@
   <link rel="icon" href={favicon} />
 </svelte:head>
 
-<nav class="navbar navbar-expand-lg border-bottom roomies-navbar" aria-label="Main navigation">
+<nav class="navbar navbar-expand-xl border-bottom roomies-navbar" aria-label="Main navigation">
   <div class="container">
     <a class="navbar-brand fw-bold me-lg-4" href="/">roomies.</a>
     <button
@@ -57,21 +57,23 @@
     >
       <span class="navbar-toggler-icon"></span>
     </button>
-    <div class="collapse navbar-collapse" id="navbarNav">
-      <ul class="navbar-nav gap-lg-1 pt-2 pt-lg-0">
-        {#each navigation as { label, href } (href)}
-          {@const active = page.route.id === href}
-          <li class="nav-item">
-            <a
-              class="nav-link rounded-2 px-3"
-              class:active
-              aria-current={active ? "page" : undefined}
-              {href}
-            >{label}</a>
-          </li>
-        {/each}
-      </ul>
-      <div class="d-flex flex-wrap gap-2 ms-lg-auto flex-shrink-0 pt-2 pb-2 py-lg-0" role="group" aria-label="Theme settings">
+    <div class="collapse navbar-collapse flex-xl-wrap gap-xl-2" id="navbarNav">
+      {#if data.user}
+        <ul class="navbar-nav gap-xl-1 pt-2 pt-xl-0">
+          {#each navigation as { label, href } (href)}
+            {@const active = page.route.id === href}
+            <li class="nav-item">
+              <a
+                class="nav-link rounded-2 px-3"
+                class:active
+                aria-current={active ? "page" : undefined}
+                {href}
+              >{label}</a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      <div class="d-flex flex-wrap gap-2 ms-xl-auto flex-shrink-0 pt-2 pb-2 py-xl-0" role="group" aria-label="Theme settings">
         <label class="visually-hidden" for="roomies-theme-mode">Appearance</label>
         <select id="roomies-theme-mode" class="form-select form-select-sm w-auto" value={mode}
           onchange={(event) => { mode = event.currentTarget.value; applyTheme(); }}>
@@ -86,6 +88,17 @@
             <option value={label.toLowerCase()}>{label}</option>
           {/each}
         </select>
+      </div>
+      <div class="d-flex align-items-center flex-wrap gap-2 pb-2 pb-xl-0">
+        {#if data.user}
+          <span class="small text-break" style="max-width: 12rem">{data.user.name}</span>
+          <form method="post" action="/logout">
+            <button type="submit" class="btn btn-sm btn-outline-roomies">Logout</button>
+          </form>
+        {:else}
+          <a class="btn btn-sm btn-outline-roomies" href="/login" data-sveltekit-reload data-sveltekit-preload-data="off">Login</a>
+          <a class="btn btn-sm btn-roomies" href="/signup" data-sveltekit-reload data-sveltekit-preload-data="off">Sign Up</a>
+        {/if}
       </div>
     </div>
   </div>

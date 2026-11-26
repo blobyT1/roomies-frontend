@@ -48,13 +48,24 @@ async function loadOpenPayments(memberId, householdMemberIds) {
   }).sort(compareDeadlines);
 }
 
-export async function load({ url }) {
+const authMessages = new Map([
+  ["cancelled", "Die Anmeldung wurde abgebrochen. Du kannst sie erneut starten."],
+  ["invalid-callback", "Deine Anmeldung konnte nicht zugeordnet werden. Bitte starte sie erneut."],
+  ["missing-code", "Die Anmeldung wurde nicht abgeschlossen. Bitte versuche es erneut."],
+  ["exchange-failed", "Die Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut."],
+  ["configuration", "Die Anmeldung ist momentan nicht eingerichtet. Prüfe die Auth0-Konfiguration von Roomies."],
+  ["unavailable", "Die Anmeldung ist zurzeit nicht verfügbar. Bitte versuche es später erneut."],
+  ["logout-failed", "Du wurdest bei Roomies abgemeldet. Die Auth0-Abmeldung konnte nicht gestartet werden."],
+]);
+
+export async function load({ url, locals }) {
   const requestedHouseholdId = url.searchParams.get("householdId");
   const requestedMemberId = url.searchParams.get("memberId");
   const result = {
     households: [], householdId: "", members: [], memberId: "", chores: [], shoppingItems: [], payments: [],
     householdError: "", choreError: "", memberError: "", shoppingError: "", paymentError: "",
   };
+  if (!locals.session) return { ...result, authMessage: authMessages.get(url.searchParams.get("auth")) };
 
   try {
     const { data } = await api.get("/api/households");

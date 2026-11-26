@@ -26,6 +26,21 @@
   </div>
 {/snippet}
 
+{#if !data.user}
+  <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
+    <h1 class="display-5 fw-semibold">Willkommen bei Roomies!</h1>
+    <p class="lead">Organisiere gemeinsam die Aufgaben, Einkäufe und Ausgaben deiner WG.</p>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-roomies" href="/login" data-sveltekit-reload data-sveltekit-preload-data="off">Login</a>
+      <a class="btn btn-outline-roomies" href="/signup" data-sveltekit-reload data-sveltekit-preload-data="off">Sign Up</a>
+    </div>
+  </header>
+  {#if data.authMessage}
+    <p class="alert alert-warning" role="alert">{data.authMessage}</p>
+  {:else if data.needsReauthentication}
+    <p class="alert alert-warning" role="alert">Deine Sitzung ist abgelaufen oder ungültig. Bitte melde dich erneut an.</p>
+  {/if}
+{:else}
 <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
   <h1 class="display-5 fw-semibold text-break mb-0">
     {selectedMember && !loading ? `Hallo, ${selectedMember.name}` : "Roomies Dashboard"}
@@ -163,3 +178,4 @@
     </div>
   {/if}
 </div>
+{/if}
