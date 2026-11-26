@@ -2,8 +2,8 @@
     --roomies-light-ink: #184b39;
     --roomies-light-action: #198754;
     --roomies-dark-ink: #91d6b4;
-    --roomies-background: #f8faf8;
-    --roomies-surface: #ffffff;
+    --roomies-background: color-mix(in srgb, var(--roomies-action) 10%, #f8faf8);
+    --roomies-surface: color-mix(in srgb, var(--roomies-action) 3%, #ffffff);
     --roomies-ink: var(--roomies-light-ink);
     --roomies-action: var(--roomies-light-action);
     --roomies-action-text: #ffffff;
@@ -46,8 +46,8 @@
 }
 
 :root[data-bs-theme="dark"] {
-    --roomies-background: #181b20;
-    --roomies-surface: #22262b;
+    --roomies-background: color-mix(in srgb, var(--roomies-action) 7%, #181b20);
+    --roomies-surface: color-mix(in srgb, var(--roomies-action) 4%, #22262b);
     --roomies-ink: var(--roomies-dark-ink);
     --roomies-action: var(--roomies-dark-ink);
     --roomies-action-text: #16191d;
@@ -87,14 +87,18 @@ h1,
     background-color: var(--roomies-tint);
 }
 
+.roomies-intro {
+    border: var(--bs-border-width) solid var(--roomies-action);
+}
+
 .card {
     --bs-card-bg: var(--roomies-surface);
-    --bs-card-border-color: var(--roomies-border);
+    --bs-card-border-color: var(--roomies-action);
 }
 
 .list-group {
     --bs-list-group-bg: var(--roomies-surface);
-    --bs-list-group-border-color: var(--roomies-border);
+    --bs-list-group-border-color: var(--roomies-action);
 }
 
 .btn-roomies,
