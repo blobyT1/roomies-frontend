@@ -1,7 +1,57 @@
 :root {
-    --roomies-green: #184b39;
-    --roomies-green-light: #eaf3ed;
+    --roomies-light-ink: #184b39;
+    --roomies-light-action: #198754;
+    --roomies-dark-ink: #91d6b4;
     --roomies-background: #f8faf8;
+    --roomies-surface: #ffffff;
+    --roomies-ink: var(--roomies-light-ink);
+    --roomies-action: var(--roomies-light-action);
+    --roomies-action-text: #ffffff;
+    --roomies-hover-mix: #000000;
+    --roomies-tint: color-mix(in srgb, var(--roomies-action) 10%, var(--roomies-surface));
+    --roomies-border: color-mix(in srgb, var(--roomies-ink) 17%, var(--roomies-surface));
+    --roomies-action-hover: color-mix(in srgb, var(--roomies-action) 86%, var(--roomies-hover-mix));
+    --roomies-ink-hover: color-mix(in srgb, var(--roomies-ink) 82%, var(--roomies-hover-mix));
+    --roomies-focus: color-mix(in srgb, var(--roomies-ink) 31%, transparent);
+}
+
+:root[data-roomies-palette="blue"] {
+    --roomies-light-ink: #164778;
+    --roomies-light-action: #185c9e;
+    --roomies-dark-ink: #9ac8fe;
+}
+
+:root[data-roomies-palette="yellow"] {
+    --roomies-light-ink: #5b4400;
+    --roomies-light-action: #765900;
+    --roomies-dark-ink: #f4d56c;
+}
+
+:root[data-roomies-palette="red"] {
+    --roomies-light-ink: #7c262e;
+    --roomies-light-action: #a32e3c;
+    --roomies-dark-ink: #f6a1a8;
+}
+
+:root[data-roomies-palette="orange"] {
+    --roomies-light-ink: #713b15;
+    --roomies-light-action: #944315;
+    --roomies-dark-ink: #ffc18b;
+}
+
+:root[data-roomies-palette="violet"] {
+    --roomies-light-ink: #52347f;
+    --roomies-light-action: #69459c;
+    --roomies-dark-ink: #d1b7fa;
+}
+
+:root[data-bs-theme="dark"] {
+    --roomies-background: #181b20;
+    --roomies-surface: #22262b;
+    --roomies-ink: var(--roomies-dark-ink);
+    --roomies-action: var(--roomies-dark-ink);
+    --roomies-action-text: #16191d;
+    --roomies-hover-mix: #ffffff;
 }
 
 body {
@@ -9,21 +59,87 @@ body {
 }
 
 .roomies-navbar {
-    --bs-navbar-brand-color: var(--roomies-green);
-    --bs-navbar-brand-hover-color: var(--roomies-green);
-    --bs-navbar-active-color: var(--roomies-green);
+    --bs-navbar-brand-color: var(--roomies-ink);
+    --bs-navbar-brand-hover-color: var(--roomies-ink-hover);
+    --bs-navbar-active-color: var(--roomies-ink);
+    --bs-navbar-hover-color: var(--roomies-ink-hover);
+    --bs-border-color: var(--roomies-border);
+    background-color: var(--roomies-surface);
 }
 
 .roomies-navbar .nav-link.active {
-    background-color: var(--roomies-green-light);
+    background-color: var(--roomies-tint);
     font-weight: 600;
 }
 
 h1,
+.roomies-accent-text,
 .roomies-link {
-    color: var(--roomies-green);
+    color: var(--roomies-ink);
 }
 
-.roomies-intro {
-    background-color: var(--roomies-green-light);
+.roomies-link:hover {
+    color: var(--roomies-ink-hover);
+}
+
+.roomies-intro,
+.roomies-tint {
+    background-color: var(--roomies-tint);
+}
+
+.card {
+    --bs-card-bg: var(--roomies-surface);
+    --bs-card-border-color: var(--roomies-border);
+}
+
+.list-group {
+    --bs-list-group-bg: var(--roomies-surface);
+    --bs-list-group-border-color: var(--roomies-border);
+}
+
+.btn-roomies,
+.btn-outline-roomies {
+    --bs-btn-hover-color: var(--roomies-action-text);
+    --bs-btn-hover-bg: var(--roomies-action-hover);
+    --bs-btn-hover-border-color: var(--roomies-action-hover);
+    --bs-btn-active-color: var(--roomies-action-text);
+    --bs-btn-active-bg: var(--roomies-action-hover);
+    --bs-btn-active-border-color: var(--roomies-action-hover);
+}
+
+.btn-roomies {
+    --bs-btn-color: var(--roomies-action-text);
+    --bs-btn-bg: var(--roomies-action);
+    --bs-btn-border-color: var(--roomies-action);
+    --bs-btn-disabled-color: var(--roomies-action-text);
+    --bs-btn-disabled-bg: var(--roomies-action);
+    --bs-btn-disabled-border-color: var(--roomies-action);
+}
+
+.btn-outline-roomies {
+    --bs-btn-color: var(--roomies-ink);
+    --bs-btn-border-color: var(--roomies-ink);
+    --bs-btn-disabled-color: var(--roomies-ink);
+    --bs-btn-disabled-border-color: var(--roomies-ink);
+}
+
+.btn-roomies:focus-visible,
+.btn-outline-roomies:focus-visible,
+.roomies-link:focus-visible,
+.roomies-accent-text:focus-visible,
+.roomies-navbar a:focus-visible {
+    outline: 2px solid var(--roomies-ink);
+    outline-offset: 2px;
+}
+
+.form-control:focus,
+.form-select:focus,
+.form-check-input:focus {
+    border-color: var(--roomies-ink);
+    box-shadow: 0 0 0 0.25rem var(--roomies-focus);
+}
+
+.form-check-input:checked {
+    background-color: var(--roomies-light-action);
+    border-color: var(--roomies-ink);
 }

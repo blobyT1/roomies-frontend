@@ -20,6 +20,12 @@ async function loadAssignedChores(householdId, memberId) {
     .sort(compareDeadlines);
 }
 
+async function loadOpenShoppingItems(householdId) {
+  const { data } = await api.get("/api/shopping-items", { params: { householdId, status: "OPEN" } });
+  return data.filter((item) => item.householdId === householdId && item.status === "OPEN")
+    .map(({ id, name, quantity }) => ({ id, name, quantity }));
+}
+
 async function loadOpenPayments(memberId, householdMemberIds) {
   const { data } = await api.get("/api/expense-shares", { params: { memberId } });
   const shares = data.filter((share) => share.memberId === memberId && share.status === "OPEN");
@@ -46,8 +52,8 @@ export async function load({ url }) {
   const requestedHouseholdId = url.searchParams.get("householdId");
   const requestedMemberId = url.searchParams.get("memberId");
   const result = {
-    households: [], householdId: "", members: [], memberId: "", chores: [], payments: [],
-    householdError: "", choreError: "", memberError: "", paymentError: "",
+    households: [], householdId: "", members: [], memberId: "", chores: [], shoppingItems: [], payments: [],
+    householdError: "", choreError: "", memberError: "", shoppingError: "", paymentError: "",
   };
 
   try {
@@ -63,13 +69,20 @@ export async function load({ url }) {
   }
 
   result.householdId = requestedHouseholdId;
-  try {
-    const { data } = await api.get("/api/members", { params: { householdId: result.householdId } });
-    result.members = data.filter((member) => member.householdId === result.householdId)
-      .map(({ id, name }) => ({ id, name }));
-  } catch {
+  const [members, shoppingItems] = await Promise.allSettled([
+    api.get("/api/members", { params: { householdId: result.householdId } }).then(({ data }) =>
+      data.filter((member) => member.householdId === result.householdId)
+        .map(({ id, name }) => ({ id, name }))),
+    loadOpenShoppingItems(result.householdId),
+  ]);
+
+  if (shoppingItems.status === "fulfilled") result.shoppingItems = shoppingItems.value;
+  else result.shoppingError = "Die Einkaufsliste konnte nicht geladen werden.";
+
+  if (members.status === "rejected") {
     return { ...result, memberError: "Die Mitglieder konnten nicht geladen werden." };
   }
+  result.members = members.value;
 
   if (!requestedMemberId) return result;
   const householdMemberIds = new Set(result.members.map(({ id }) => id));

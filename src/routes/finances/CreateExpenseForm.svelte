@@ -82,7 +82,7 @@
 
   <div aria-live="polite">
     {#if preview.length > 0}
-      <div class="bg-body-tertiary rounded-2 p-3 mb-3">
+      <div class="roomies-tint rounded-2 p-3 mb-3">
         <h3 class="h6 mb-2">Estimated equal split</h3>
         <ul class="list-unstyled small mb-2">
           {#each preview as participant (participant.id)}
@@ -97,5 +97,5 @@
     {/if}
   </div>
 
-  <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add expense</button>
+  <button class="btn btn-roomies align-self-start" type="submit" disabled={submitting}>Add expense</button>
 </form>

@@ -107,7 +107,7 @@
 
   {#key householdId}
     <details class="card mb-4" open={Boolean(feedback?.values)}>
-      <summary class="fw-semibold text-success-emphasis p-3">Add a chore</summary>
+      <summary class="fw-semibold roomies-accent-text p-3">Add a chore</summary>
       <form class="card-body border-top d-flex flex-column" method="post" action={`${actionQuery}/createChore`} use:enhance={enhanceMutation}>
         <div class="row g-3 mb-3">
           <div class="col-lg-6">
@@ -129,7 +129,7 @@
             <textarea class="form-control" id="chore-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
           </div>
         </div>
-        <button class="btn btn-success align-self-start" type="submit" disabled={submitting}>Add chore</button>
+        <button class="btn btn-roomies align-self-start" type="submit" disabled={submitting}>Add chore</button>
       </form>
     </details>
   {/key}
@@ -137,7 +137,7 @@
   <h2 class="h5 mb-3">Household chores</h2>
   <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter chores" data-sveltekit-reset="false">
     {#each filters as option (option.value)}
-      <a class="btn btn-sm {filter === option.value ? 'btn-success' : 'btn-outline-secondary'}"
+      <a class="btn btn-sm {filter === option.value ? 'btn-roomies' : 'btn-outline-secondary'}"
         aria-current={filter === option.value ? "true" : undefined}
         href={viewQuery(householdId, option.value, actingMemberId)}>{option.label}</a>
     {/each}
@@ -183,13 +183,13 @@
                   <option value={member.id}>{member.name}</option>
                 {/each}
               </select>
-              <button class="btn btn-sm btn-outline-success" type="submit" disabled={submitting || members.length === 0}
+              <button class="btn btn-sm btn-outline-roomies" type="submit" disabled={submitting || members.length === 0}
                 aria-label={`Assign ${chore.title}`}>Assign</button>
             </form>
           {:else if chore.status === "ASSIGNED" && actingMemberId && actingMemberId === chore.assignedMemberId}
             <form class="mt-3" method="post" action={`${actionQuery}/completeChore`} use:enhance={enhanceMutation}>
               <input type="hidden" name="choreId" value={chore.id} />
-              <button class="btn btn-sm btn-outline-success" type="submit" disabled={submitting}
+              <button class="btn btn-sm btn-outline-roomies" type="submit" disabled={submitting}
                 aria-label={`Complete ${chore.title}`}>Complete</button>
             </form>
           {/if}
