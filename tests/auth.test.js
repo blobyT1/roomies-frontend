@@ -3,18 +3,20 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
-import { exportJWK, generateKeyPair, jwtDecrypt, SignJWT } from "jose";
+import { EncryptJWT, exportJWK, generateKeyPair, jwtDecrypt, SignJWT } from "jose";
 import { calculatePKCECodeChallenge } from "openid-client";
+import { createMockRoomiesApi } from "./mock-roomies-api.js";
 
 const origin = "https://roomies.test";
 const issuer = "https://auth0.roomies.test/";
 const clientId = "test-client";
 const clientSecret = "test-client-secret";
 const apiToken = "test-api-token";
+const secondApiToken = "other-test-api-token";
 const audience = "https://api.roomies.test";
 const pendingCodes = new Map();
 let discoveryAvailable = true;
-let backendRequests = 0;
+const backend = createMockRoomiesApi([apiToken, secondApiToken]);
 let tokenRequests = 0;
 const servers = [];
 const fetchHttp = globalThis.fetch;
@@ -30,14 +32,7 @@ async function listen(handler) {
 before(async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...await exportJWK(publicKey), alg: "RS256", kid: "test-key" };
-  const apiUrl = await listen((request, response) => {
-    backendRequests++;
-    if (request.method === "POST" && request.url === "/api/households") {
-      response.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ id: "test-household" }));
-    } else {
-      response.writeHead(200, { "content-type": "application/json" }).end("[]");
-    }
-  });
+  const apiUrl = await listen(backend.handle);
 
   Object.assign(process.env, {
     API_BASE_URL: apiUrl,
@@ -83,9 +78,9 @@ before(async () => {
     assert.equal(await calculatePKCECodeChallenge(params.get("code_verifier")), grant.challenge);
     const idToken = await new SignJWT({ name: "Test Roomie", email: "roomie@example.test", sid: "test-sid", nonce: grant.nonce })
       .setProtectedHeader({ alg: "RS256", kid: "test-key" })
-      .setSubject("auth0|test-subject").setIssuer(issuer).setAudience(clientId)
+      .setSubject(grant.subject).setIssuer(issuer).setAudience(clientId)
       .setIssuedAt().setExpirationTime("1h").sign(privateKey);
-    return Response.json({ access_token: apiToken, token_type: "Bearer", expires_in: grant.expiresIn, id_token: idToken });
+    return Response.json({ access_token: grant.accessToken, token_type: "Bearer", expires_in: grant.expiresIn, id_token: idToken });
   };
 
   // Exercise the production adapter behind a simulated HTTPS reverse proxy.
@@ -139,15 +134,37 @@ async function start(browser, path = "/login") {
   return url.searchParams;
 }
 
-function prepareCode(params, { nonce = params.get("nonce"), expiresIn = 300 } = {}) {
+function prepareCode(params, {
+  nonce = params.get("nonce"), expiresIn = 300, accessToken = apiToken, subject = "auth0|test-subject",
+} = {}) {
   const code = randomBytes(16).toString("hex");
-  pendingCodes.set(code, { challenge: params.get("code_challenge"), nonce, expiresIn });
+  pendingCodes.set(code, { challenge: params.get("code_challenge"), nonce, expiresIn, accessToken, subject });
   return `/auth/callback?${new URLSearchParams({ state: params.get("state"), code })}`;
+}
+
+async function signedInBrowser(options) {
+  const browser = client();
+  assert.equal(redirectLocation(await browser.request(prepareCode(await start(browser), options))), "/");
+  return browser;
+}
+
+function submit(browser, path, fields) {
+  return browser.request(path, {
+    method: "POST", headers: { origin, accept: "application/json", "x-sveltekit-action": "true" },
+    body: new URLSearchParams(fields),
+  });
+}
+
+function assertApiRequests(start, token, endpoints) {
+  const requests = backend.requests.slice(start);
+  assert.deepEqual(requests.map(({ method, path }) => `${method} ${path}`).sort(), [...endpoints].sort());
+  for (const request of requests) assert.equal(request.authorization, `Bearer ${token}`);
+  return requests;
 }
 
 test("anonymous entry is public, protected pages and actions are guarded", async () => {
   const browser = client();
-  const startCount = backendRequests;
+  const startCount = backend.requests.length;
   const page = await browser.request("/?householdId=hidden");
   const html = await page.text();
   assert.match(html, /Willkommen bei Roomies/);
@@ -164,7 +181,7 @@ test("anonymous entry is public, protected pages and actions are guarded", async
     body: new URLSearchParams({ name: "Blocked" }),
   });
   assert.deepEqual(await action.json(), { type: "redirect", status: 303, location: "/" });
-  assert.equal(backendRequests, startCount);
+  assert.equal(backend.requests.length, startCount);
 });
 
 test("login and signup initiate PKCE and discovery recovers after an outage", async () => {
@@ -256,6 +273,7 @@ test("expired and altered session cookies require reauthentication", async (cont
   assert.equal(redirectLocation(await expired.request(prepareCode(await start(expired, "/signup"), { expiresIn: 20 }))), "/");
 
   const name = "__Host-roomies-session";
+  const apiStart = backend.requests.length;
   const token = altered.cookies.get(name).split(".");
   token[3] = `${token[3][0] === "A" ? "B" : "A"}${token[3].slice(1)}`;
   altered.cookies.set(name, token.join("."));
@@ -268,4 +286,142 @@ test("expired and altered session cookies require reauthentication", async (cont
     type: "redirect", status: 303, location: "/?auth=expired",
   });
   assert.match(await (await expired.request("/?auth=expired")).text(), /Bitte melde dich erneut an/);
+  assert.equal(backend.requests.length, apiStart);
+});
+
+test("an encrypted session without an access token cannot reach the API", async () => {
+  const browser = await signedInBrowser();
+  const name = "__Host-roomies-session";
+  const key = Buffer.from(process.env.AUTH_SESSION_SECRET, "base64url");
+  const { payload, protectedHeader } = await jwtDecrypt(browser.cookies.get(name), key);
+  delete payload.accessToken;
+  browser.cookies.set(name, await new EncryptJWT(payload).setProtectedHeader(protectedHeader).encrypt(key));
+
+  const apiStart = backend.requests.length;
+  const redirect = redirectLocation(await browser.request("/shopping"));
+  assert.equal(redirect, "/?auth=expired");
+  assert.match(await (await browser.request(redirect)).text(), /Bitte melde dich erneut an/);
+  assert.equal(backend.requests.length, apiStart);
+});
+
+test("every page loads its API data with the current session's token", async () => {
+  const browser = await signedInBrowser();
+  const cases = [
+    ["/?householdId=household-1&memberId=member-1", /Shared groceries/, ["/api/households", "/api/members", "/api/chores", "/api/shopping-items", "/api/expense-shares", "/api/expenses/expense-1"]],
+    ["/chores?householdId=household-1&status=OPEN", /Sweep the kitchen/, ["/api/households", "/api/members", "/api/chores", "/api/chore-rotations", "/api/chores/chore-2"]],
+    ["/shopping?householdId=household-1", /Test milk/, ["/api/households", "/api/shopping-items"]],
+    ["/finances?householdId=household-1", /Shared groceries/, ["/api/households", "/api/members", "/api/expenses", "/api/expenses", "/api/expense-shares"]],
+    ["/members?householdId=household-1", /Test Member/, ["/api/households", "/api/members"]],
+    ["/household?householdId=household-1", /Test Household/, ["/api/households"]],
+  ];
+  for (const [path, content, endpoints] of cases) {
+    const apiStart = backend.requests.length;
+    const response = await browser.request(path);
+    assert.equal(response.status, 200, path);
+    const html = await response.text();
+    assert.match(html, content, path);
+    assert.equal(html.includes(apiToken), false, path);
+    assertApiRequests(apiStart, apiToken, endpoints.map((endpoint) => `GET ${endpoint}`));
+  }
+});
+
+test("concurrent requests keep different users' API tokens isolated", async () => {
+  const [first, second] = await Promise.all([
+    signedInBrowser(), signedInBrowser({ accessToken: secondApiToken, subject: "auth0|other-test-subject" }),
+  ]);
+  const apiStart = backend.requests.length;
+  const [open, bought] = await Promise.all([
+    first.request("/shopping?householdId=household-1&status=OPEN"),
+    second.request("/shopping?householdId=household-1&status=BOUGHT"),
+  ]);
+  assert.match(await open.text(), /Test milk/);
+  assert.equal(bought.status, 200);
+  assert.doesNotMatch(await bought.text(), /Test milk/);
+  const requests = backend.requests.slice(apiStart);
+  const households = requests.filter(({ path }) => path === "/api/households");
+  assert.deepEqual(households.map(({ authorization }) => authorization).sort(),
+    [`Bearer ${apiToken}`, `Bearer ${secondApiToken}`].sort());
+  const itemCalls = requests.filter(({ path }) => path === "/api/shopping-items");
+  assert.equal(requests.length, 4);
+  assert.equal(itemCalls.length, 2);
+  assert.deepEqual(Object.fromEntries(itemCalls.map(({ params, authorization }) => [params.status, authorization])), {
+    OPEN: `Bearer ${apiToken}`, BOUGHT: `Bearer ${secondApiToken}`,
+  });
+});
+
+test("all existing form actions authenticate their API calls and preserve request parameters", async () => {
+  const browser = await signedInBrowser({ accessToken: secondApiToken });
+  const household = "householdId=household-1";
+  const acting = `${household}&actingMemberId=member-1`;
+  const cases = [
+    ["/household?/createHousehold", { name: "Test WG", address: "Street 1", place: "Winterthur" }, "POST /api/households", []],
+    [`/members?${household}&/createMember`, { name: "New member", email: "new@example.test" }, "POST /api/members", []],
+    [`/shopping?${household}&/createItem`, { name: "Coffee" }, "POST /api/shopping-items", []],
+    [`/shopping?${household}&/buyItem`, { itemId: "item-1" }, "PUT /api/shopping-items/item-1/buy", ["/api/shopping-items"]],
+    [`/chores?${household}&/createChore`, { title: "One time", points: "2", deadline: "2026-12-01" }, "POST /api/chores", []],
+    [`/chores?${household}&/createChore`, [["title", "Weekly"], ["points", "2"], ["recurrence", "weekly"], ["weekday", "SUNDAY"], ["memberIds", "member-2"], ["memberIds", "member-1"]], "POST /api/chore-rotations", ["/api/members"]],
+    [`/chores?${household}&/assignChore`, { choreId: "chore-1", memberId: "member-2" }, "PUT /api/chores/chore-1/assign", ["/api/chores", "/api/members"]],
+    [`/chores?${acting}&/completeChore`, { choreId: "chore-2" }, "PUT /api/chores/chore-2/complete", ["/api/chores", "/api/members"]],
+    [`/finances?${acting}&/createExpense`, { title: "Coffee", amount: "12.50", date: "2026-11-29", createdByMemberId: "member-2", memberIds: "member-1" }, "POST /api/expenses", ["/api/members"]],
+    [`/finances?${acting}&/confirmPayment`, { expenseId: "expense-1", shareId: "share-1" }, "PUT /api/expense-shares/share-1/pay", ["/api/members", "/api/expenses", "/api/expenses", "/api/expense-shares"]],
+  ];
+  const start = backend.requests.length;
+  for (const [path, fields, mutation, reads] of cases) {
+    const apiStart = backend.requests.length;
+    const result = await (await submit(browser, path, fields)).json();
+    assert.equal(result.type, "success", `${path}: ${result.data}`);
+    assertApiRequests(apiStart, secondApiToken, [...reads.map((endpoint) => `GET ${endpoint}`), mutation]);
+  }
+  const requests = backend.requests.slice(start);
+  const mutation = (path) => requests.find((request) => request.method !== "GET" && request.path === path);
+  assert.equal(mutation("/api/shopping-items/item-1/buy").body, null);
+  assert.deepEqual(mutation("/api/chore-rotations").body.memberIds, ["member-2", "member-1"]);
+  assert.deepEqual(mutation("/api/chores/chore-1/assign").params, { memberId: "member-2" });
+  assert.deepEqual(mutation("/api/chores/chore-2/complete").params, { memberId: "member-1" });
+  assert.equal(mutation("/api/expenses").body.amount, 12.5);
+  assert.deepEqual(mutation("/api/expenses").body.memberIds, ["member-1"]);
+  assert.deepEqual(mutation("/api/expense-shares/share-1/pay").body, { memberId: "member-1" });
+});
+
+test("401 and 403 produce distinct load and form messages without exposing backend errors", async () => {
+  const browser = await signedInBrowser();
+  const path = "/shopping?householdId=household-1";
+  for (const [status, message] of [[401, /Log out and sign in again/], [403, /You do not have permission/]]) {
+    backend.failures.set("GET /api/shopping-items", status);
+    backend.failures.set("POST /api/shopping-items", status);
+    try {
+      const html = await (await browser.request(path)).text();
+      assert.match(html, message);
+      assert.doesNotMatch(html, /Private backend diagnostic|test-api-token/);
+      const action = await (await submit(browser, `${path}&/createItem`, { name: "Coffee" })).json();
+      assert.equal(action.type, "failure");
+      assert.equal(action.status, status);
+      assert.match(action.data, message);
+      assert.doesNotMatch(action.data, /Private backend diagnostic|test-api-token/);
+    } finally {
+      backend.failures.clear();
+    }
+  }
+  assert.match(await (await browser.request(path)).text(), /Test milk/);
+});
+
+test("failed detail requests show authorization messages alongside available data", async () => {
+  const browser = await signedInBrowser();
+  backend.failures.set("GET /api/expenses/expense-1", 403);
+  backend.failures.set("GET /api/chores/chore-2", 401);
+  try {
+    const dashboard = await (await browser.request("/?householdId=household-1&memberId=member-1")).text();
+    assert.match(dashboard, /Zahlungsanteil/);
+    assert.match(dashboard, /Du hast keine Berechtigung für diese Anfrage/);
+    const chores = await (await browser.request("/chores?householdId=household-1&status=OPEN")).text();
+    assert.match(chores, /Kitchen rotation/);
+    assert.match(chores, /Log out and sign in again/);
+
+    backend.failures.set("GET /api/expense-shares", 403);
+    const finances = await (await browser.request("/finances?householdId=household-1")).text();
+    assert.match(finances, /Shared groceries/);
+    assert.match(finances, /You do not have permission/);
+  } finally {
+    backend.failures.clear();
+  }
 });

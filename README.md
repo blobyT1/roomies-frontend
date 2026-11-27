@@ -36,7 +36,7 @@ npm run dev
 
 Öffne `http://localhost:5173`. Die öffentliche Startseite und die Auth0-Anmeldung funktionieren ohne laufendes Spring-Boot-Backend. Für die Daten auf dem Dashboard und den Fachseiten muss das Backend unter `API_BASE_URL` erreichbar sein. Die bestehende Auswahl des Haushalts und des Mitglieds steht nach der Anmeldung weiterhin zur Verfügung.
 
-Die Authentifizierung gilt für die SvelteKit-Seiten und deren Form Actions. JWT-Prüfung im Spring-Boot-Backend, das Weiterleiten des API-Tokens und die Zuordnung zu Rolle und Haushalt folgen separat.
+SvelteKit sendet das Auth0-Access-Token aus der Sitzung bei allen serverseitigen API-Anfragen an das JWT-geschützte Spring-Boot-Backend. Bei einer abgelehnten Sitzung meldest du dich ab und erneut an. Die Zuordnung des Auth0-Kontos zu einem Roomies-Mitglied und dessen Haushalt folgt separat.
 
 ## Build und Authentifizierungstests
 
@@ -45,4 +45,4 @@ npm run build
 npm run test:auth
 ```
 
-Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und Backend. Sie benötigen keine Zugangsdaten.
+Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und Backend. Sie prüfen Login, Logout und die Token-Weitergabe für Seiten und Form Actions inklusive paralleler Sitzungen. Sie benötigen keine Zugangsdaten.

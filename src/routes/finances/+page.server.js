@@ -1,20 +1,14 @@
-import axios from "axios";
 import { fail } from "@sveltejs/kit";
-import { API_BASE_URL } from "$app/env/private";
+import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { parseExpenseAmount } from "./amounts.js";
 
-const api = axios.create({
-  baseURL: API_BASE_URL.replace(/\/+$/, ""),
-  timeout: 10_000,
-});
-
-async function loadMembers(householdId) {
+async function loadMembers(api, householdId) {
   const { data } = await api.get("/api/members", { params: { householdId } });
   return data.filter((member) => member.householdId === householdId)
     .map(({ id, name }) => ({ id, name }));
 }
 
-async function loadExpenses(members) {
+async function loadExpenses(api, members) {
   const results = await Promise.all(members.map(async ({ id }) => {
     const { data } = await api.get("/api/expenses", { params: { createdByMemberId: id } });
     return data.filter((expense) => expense.createdByMemberId === id);
@@ -22,7 +16,7 @@ async function loadExpenses(members) {
   return results.flat();
 }
 
-async function loadShares(expenseId, memberIds) {
+async function loadShares(api, expenseId, memberIds) {
   const { data } = await api.get("/api/expense-shares", { params: { expenseId } });
   return data.filter((share) => share.expenseId === expenseId && memberIds.has(share.memberId));
 }
@@ -37,7 +31,9 @@ function isValidDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export async function load({ url }) {
+export async function load(event) {
+  const { url } = event;
+  const api = createApiClient(event);
   const requestedHouseholdId = url.searchParams.get("householdId");
   const requestedActingMemberId = url.searchParams.get("actingMemberId");
   const result = {
@@ -48,8 +44,8 @@ export async function load({ url }) {
   try {
     const { data } = await api.get("/api/households");
     result.households = data.map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { ...result, householdError: "Could not load households. Please try again." };
+  } catch (error) {
+    return { ...result, householdError: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) return result;
@@ -59,9 +55,9 @@ export async function load({ url }) {
 
   result.householdId = requestedHouseholdId;
   try {
-    result.members = await loadMembers(result.householdId);
-  } catch {
-    return { ...result, membersError: "Could not load household members. Please try again." };
+    result.members = await loadMembers(api, result.householdId);
+  } catch (error) {
+    return { ...result, membersError: apiErrorMessage(error, "Could not load household members. Please try again.") };
   }
 
   const memberIds = new Set(result.members.map(({ id }) => id));
@@ -69,24 +65,26 @@ export async function load({ url }) {
 
   let expenses;
   try {
-    expenses = await loadExpenses(result.members);
-  } catch {
-    return { ...result, expensesError: "Could not load expenses for this household. Please try again." };
+    expenses = await loadExpenses(api, result.members);
+  } catch (error) {
+    return { ...result, expensesError: apiErrorMessage(error, "Could not load expenses for this household. Please try again.") };
   }
 
   expenses.sort((first, second) => second.date.localeCompare(first.date));
   result.expenses = await Promise.all(expenses.map(async (expense) => {
     try {
-      return { ...expense, shares: await loadShares(expense.id, memberIds), sharesError: false };
-    } catch {
-      return { ...expense, shares: [], sharesError: true };
+      return { ...expense, shares: await loadShares(api, expense.id, memberIds), sharesError: false };
+    } catch (error) {
+      return { ...expense, shares: [], sharesError: true, sharesAccessError: apiErrorMessage(error) };
     }
   }));
   return result;
 }
 
 export const actions = {
-  createExpense: async ({ request, url }) => {
+  createExpense: async (event) => {
+    const { request, url } = event;
+    const api = createApiClient(event);
     const householdId = url.searchParams.get("householdId");
     const formData = await request.formData();
     const memberIds = formData.getAll("memberIds").map((value) => typeof value === "string" ? value : "");
@@ -114,7 +112,7 @@ export const actions = {
     }
 
     try {
-      const members = await loadMembers(householdId);
+      const members = await loadMembers(api, householdId);
       const householdMemberIds = new Set(members.map(({ id }) => id));
       if (![values.createdByMemberId, ...memberIds].every((id) => householdMemberIds.has(id))) {
         return fail(400, { ...context, error: "Choose a recorder and participants from the selected household." });
@@ -131,14 +129,16 @@ export const actions = {
       });
       return { householdId, success: "Expense added." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) return fail(400, { ...context, error: "Check the expense amount and participant selection." });
       if (status === 404) return fail(404, { ...context, error: "A selected member is no longer available. Refresh the list and try again." });
-      return fail(502, { ...context, error: "Could not add the expense. Refresh the list before trying again." });
+      return apiActionFailure(error, context, "Could not add the expense. Refresh the list before trying again.");
     }
   },
 
-  confirmPayment: async ({ request, url }) => {
+  confirmPayment: async (event) => {
+    const { request, url } = event;
+    const api = createApiClient(event);
     const householdId = url.searchParams.get("householdId");
     const memberId = url.searchParams.get("actingMemberId");
     const formData = await request.formData();
@@ -151,14 +151,14 @@ export const actions = {
     const unavailable = "This expense share is unavailable in the selected household.";
     const unavailablePayment = "Only the assigned member can confirm an open share. Refresh the list to see its current status.";
     try {
-      const members = await loadMembers(householdId);
+      const members = await loadMembers(api, householdId);
       const memberIds = new Set(members.map(({ id }) => id));
       if (!memberIds.has(memberId)) return fail(404, { householdId, error: unavailable });
 
-      const expenses = await loadExpenses(members);
+      const expenses = await loadExpenses(api, members);
       if (!expenses.some(({ id }) => id === expenseId)) return fail(404, { householdId, error: unavailable });
 
-      const shares = await loadShares(expenseId, memberIds);
+      const shares = await loadShares(api, expenseId, memberIds);
       const share = shares.find(({ id }) => id === shareId);
       if (!share) return fail(404, { householdId, error: unavailable });
       if (share.memberId !== memberId || share.status !== "OPEN") {
@@ -168,10 +168,10 @@ export const actions = {
       await api.put(`/api/expense-shares/${encodeURIComponent(shareId)}/pay`, { memberId });
       return { householdId, success: "Payment confirmed." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) return fail(400, { householdId, error: unavailablePayment });
       if (status === 404) return fail(404, { householdId, error: unavailable });
-      return fail(502, { householdId, error: "Could not confirm the payment. Refresh the list before trying again." });
+      return apiActionFailure(error, { householdId }, "Could not confirm the payment. Refresh the list before trying again.");
     }
   },
 };

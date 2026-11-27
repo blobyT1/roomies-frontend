@@ -80,7 +80,9 @@ export async function loadSession(event, settings) {
   const name = cookieName(event, "session");
   const sealed = event.cookies.get(name);
   const session = await readCookie(sealed, settings, "session");
-  if (session) return { session, needsReauthentication: false };
+  if (typeof session?.accessToken === "string" && session.accessToken.trim()) {
+    return { session, needsReauthentication: false };
+  }
   if (sealed) event.cookies.delete(name, cookieOptions(event));
   return {
     session: null,

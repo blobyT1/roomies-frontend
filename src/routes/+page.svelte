@@ -163,8 +163,8 @@
                   <div class="text-body-secondary">
                     {#if payment.deadline}
                       Fällig am <time datetime={payment.deadline}>{formatDeadline(payment.deadline)}</time>
-                    {:else if payment.expenseUnavailable}
-                      Ausgabendetails derzeit nicht verfügbar
+                    {:else if payment.expenseError}
+                      {payment.expenseError}
                     {:else}
                       Keine Frist hinterlegt
                     {/if}

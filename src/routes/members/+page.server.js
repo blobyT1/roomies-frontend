@@ -1,11 +1,6 @@
-import axios from "axios";
 import { fail } from "@sveltejs/kit";
-import { API_BASE_URL } from "$app/env/private";
+import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 
-const api = axios.create({
-  baseURL: API_BASE_URL.replace(/\/+$/, ""),
-  timeout: 10_000,
-});
 const householdUnavailable = "This household is unavailable. Select another household.";
 
 function readText(formData, name) {
@@ -13,15 +8,17 @@ function readText(formData, name) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export async function load({ url }) {
+export async function load(event) {
+  const { url } = event;
+  const api = createApiClient(event);
   const requestedHouseholdId = url.searchParams.get("householdId");
   const result = { households: [], householdId: "", members: [], error: "" };
 
   try {
     const { data } = await api.get("/api/households");
     result.households = data.map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { ...result, error: "Could not load households. Please try again." };
+  } catch (error) {
+    return { ...result, error: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) return result;
@@ -34,15 +31,17 @@ export async function load({ url }) {
     const { data } = await api.get("/api/members", { params: { householdId: result.householdId } });
     result.members = data.filter((member) => member.householdId === result.householdId)
       .map(({ id, name, email, role }) => ({ id, name, email, role }));
-  } catch {
-    result.error = "Could not load members for this household. Please try again.";
+  } catch (error) {
+    result.error = apiErrorMessage(error, "Could not load members for this household. Please try again.");
   }
 
   return result;
 }
 
 export const actions = {
-  createMember: async ({ request, url }) => {
+  createMember: async (event) => {
+    const { request, url } = event;
+    const api = createApiClient(event);
     const householdId = url.searchParams.get("householdId");
     const formData = await request.formData();
     const values = { name: readText(formData, "name"), email: readText(formData, "email") };
@@ -58,10 +57,10 @@ export const actions = {
       await api.post("/api/members", { ...values, householdId });
       return { householdId, success: "Member added." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) return fail(400, { ...context, error: "Check the member’s name and email address." });
       if (status === 404) return fail(404, { ...context, error: householdUnavailable });
-      return fail(502, { ...context, error: "Could not add the member. Refresh the list before trying again." });
+      return apiActionFailure(error, context, "Could not add the member. Refresh the list before trying again.");
     }
   },
 };

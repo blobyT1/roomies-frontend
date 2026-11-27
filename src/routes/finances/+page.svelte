@@ -29,6 +29,7 @@
   let personalFilter = $derived(activeFilter.id === "my-debts" || activeFilter.id === "owed-to-me");
   let actionQuery = $derived(`${financesQuery(activeFilter.id)}&`);
   let sharesUnavailable = $derived(expenses.some((expense) => expense.sharesError));
+  let sharesAccessError = $derived(expenses.find((expense) => expense.sharesAccessError)?.sharesAccessError);
   let totalsUnavailable = $derived(Boolean(expensesError) || sharesUnavailable);
 
   let visibleExpenses = $derived.by(() => {
@@ -208,7 +209,7 @@
       <p class="text-body-secondary">Select an acting member to use this filter.</p>
     {:else}
       {#if activeFilter.id !== "all" && sharesUnavailable}
-        <p class="alert alert-warning" role="alert">Some expense shares could not be loaded. The filtered list may be incomplete.</p>
+        <p class="alert alert-warning" role="alert">{sharesAccessError ?? "Some expense shares could not be loaded."} The filtered list may be incomplete.</p>
       {/if}
       {#if visibleExpenses.length === 0 && !sharesUnavailable}
         <p class="text-body-secondary">{activeFilter.empty}</p>
@@ -232,7 +233,7 @@
 
             <h4 class="small fw-semibold mt-3 mb-2">Expense shares</h4>
             {#if expense.sharesError}
-              <p class="text-body-secondary mb-0" role="status">Could not load shares for this expense.</p>
+              <p class="text-body-secondary mb-0" role="status">{expense.sharesAccessError ?? "Could not load shares for this expense."}</p>
             {:else if expense.shares.length === 0}
               <p class="text-body-secondary mb-0">No shares are recorded for this expense.</p>
             {:else}

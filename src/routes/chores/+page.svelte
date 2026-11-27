@@ -164,7 +164,7 @@
                     {/if}
                     <span class="badge {statusColors[rotation.currentChore.status] ?? 'text-bg-secondary'}">{rotation.currentChore.status}</span>
                   {:else if rotation.currentChoreId}
-                    Current occurrence details are unavailable.
+                    {rotation.currentChoreError ?? "Current occurrence details are unavailable."}
                   {:else}
                     No current assignment.
                   {/if}
