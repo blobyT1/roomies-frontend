@@ -1,4 +1,4 @@
-import { apiErrorMessage, createApiClient } from "#lib/server/api.js";
+import { apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 
 const expenseDetailsUnavailable = "Ausgabendetails derzeit nicht verfügbar";
 
@@ -71,6 +71,9 @@ export async function load(event) {
     const { data } = await api.get("/api/households");
     result.households = data.map(({ id, name }) => ({ id, name }));
   } catch (error) {
+    if (locals.session.environment === "DEMO" && apiStatus(error) === 403) {
+      return { ...result, householdError: "Dieses Auth0-Konto hat keinen Zugriff auf Roomies Demo. Melde dich mit dem freigegebenen Demo-Konto an." };
+    }
     return { ...result, householdError: apiErrorMessage(error, "Die Haushalte konnten nicht geladen werden.", "de") };
   }
 

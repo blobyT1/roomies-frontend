@@ -1,6 +1,7 @@
 import axios from "axios";
-import { fail, redirect } from "@sveltejs/kit";
-import { API_BASE_URL } from "$app/env/private";
+import { error, fail, redirect } from "@sveltejs/kit";
+import { API_BASE_URL_DEMO, API_BASE_URL_REAL } from "$app/env/private";
+import { isEnvironment } from "./environments.js";
 
 const accessMessages = {
   en: {
@@ -13,16 +14,33 @@ const accessMessages = {
   },
 };
 
+function backendUrl(value) {
+  try {
+    const url = new URL(value);
+    if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
+      return url.href.replace(/\/+$/, "");
+    }
+  } catch {
+    // The selected environment has no usable backend URL.
+  }
+  return null;
+}
+
 export function createApiClient({ locals }) {
-  const token = locals.session?.accessToken;
-  if (typeof token !== "string" || !token.trim()) redirect(303, "/?auth=expired");
+  const { accessToken, environment } = locals.session ?? {};
+  if (!isEnvironment(environment) || typeof accessToken !== "string" || !accessToken.trim()) {
+    redirect(303, "/?auth=expired");
+  }
+
+  const baseURL = backendUrl(environment === "DEMO" ? API_BASE_URL_DEMO : API_BASE_URL_REAL);
+  if (!baseURL) error(503, "The backend for this Roomies environment is not configured.");
 
   return axios.create({
-    baseURL: API_BASE_URL.replace(/\/+$/, ""),
+    baseURL,
     timeout: 10_000,
     allowAbsoluteUrls: false,
     maxRedirects: 0,
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${accessToken}` },
   });
 }
 

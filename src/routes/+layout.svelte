@@ -89,17 +89,18 @@
           {/each}
         </select>
       </div>
-      <div class="d-flex align-items-center flex-wrap gap-2 pb-2 pb-xl-0">
-        {#if data.user}
+      {#if data.user}
+        <div class="d-flex align-items-center flex-wrap gap-2 pb-2 pb-xl-0">
+          <span class="badge roomies-tint roomies-accent-text">
+            <span class="visually-hidden">Active environment: </span>
+            {data.environment === "DEMO" ? "Roomies Demo" : "Roomies"}
+          </span>
           <span class="small text-break" style="max-width: 12rem">{data.user.name}</span>
           <form method="post" action="/logout">
             <button type="submit" class="btn btn-sm btn-outline-roomies">Logout</button>
           </form>
-        {:else}
-          <a class="btn btn-sm btn-outline-roomies" href="/login" data-sveltekit-reload data-sveltekit-preload-data="off">Login</a>
-          <a class="btn btn-sm btn-roomies" href="/signup" data-sveltekit-reload data-sveltekit-preload-data="off">Sign Up</a>
-        {/if}
-      </div>
+        </div>
+      {/if}
     </div>
   </div>
 </nav>

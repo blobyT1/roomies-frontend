@@ -10,7 +10,14 @@ Für die lokale Entwicklung brauchst du Node.js ab 22.17 und npm. Installiere di
 npm install
 ```
 
-Falls noch keine `.env` existiert, kopiere `.env.example` nach `.env` und konfiguriere darin die Backend-Adresse über `API_BASE_URL`.
+Falls noch keine `.env` existiert, kopiere `.env.example` nach `.env`. Ergänze in deiner bestehenden Frontend-`.env` die getrennten Backend-Adressen:
+
+```dotenv
+API_BASE_URL_DEMO=http://localhost:8080
+API_BASE_URL_REAL=http://localhost:8081
+```
+
+Der frühere Eintrag `API_BASE_URL` wird durch diese zwei Werte ersetzt.
 
 ### Auth0 Universal Login
 
@@ -28,15 +35,31 @@ node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 
 Setze in einer Produktionseinrichtung die entsprechenden HTTPS-URLs und verwende auf allen Instanzen desselben Deployments denselben Sitzungsschlüssel. Ein Schlüsselwechsel meldet bestehende Sitzungen ab. Die Sitzung läuft spätestens nach acht Stunden oder beim früheren Ablauf eines Tokens ab und erfordert dann eine erneute Anmeldung.
 
+### Demo-Passwort
+
+Erzeuge den Passwort-Hash im interaktiven Terminal aus dem Frontend-Projektordner:
+
+```powershell
+node scripts/hash-demo-password.js
+```
+
+Gib dein persönliches Demo-Passwort ein. Die Eingabe bleibt unsichtbar. Übernimm die ausgegebene Zeile `DEMO_PASSWORD_HASH=…` in die Frontend-`.env`. Nach Änderungen an `.env` startest du den Dev-Server neu.
+
+Nach der Passwortprüfung startet SvelteKit den bestehenden Auth0-Login. Die Demo-Freigabe steckt im zehn Minuten gültigen, verschlüsselten Transaktionscookie. Nach Auth0-Login speichert das verschlüsselte Sitzungscookie die gewählte Umgebung. Das Demo-Backend prüft weiterhin, ob die Auth0-User-ID `ROOMIES_DEMO_SUB` entspricht.
+
+Pro Client-IP und Frontend-Prozess sind fünf Passwortversuche in 15 Minuten möglich. Der Zähler wird bei Erfolg zurückgesetzt. Bei mehreren Frontend-Instanzen gilt das Limit je Prozess. Hinter einem Proxy kann `getClientAddress()` die Proxy-IP liefern, sodass Clients einen Zähler teilen. [SvelteKit zur Client-IP hinter Proxys](https://svelte.dev/docs/kit/adapter-node#Environment-variables-ADDRESS_HEADER-and-XFF_DEPTH)
+
 ## Entwicklung
 
 ```sh
 npm run dev
 ```
 
-Öffne `http://localhost:5173`. Die öffentliche Startseite und die Auth0-Anmeldung funktionieren ohne laufendes Spring-Boot-Backend. Für die Daten auf dem Dashboard und den Fachseiten muss das Backend unter `API_BASE_URL` erreichbar sein. Die bestehende Auswahl des Haushalts und des Mitglieds steht nach der Anmeldung weiterhin zur Verfügung.
+Starte im separaten Backend-Projekt über VS Code **Run and Debug** die Konfigurationen **Roomies DEMO (8080)** und **Roomies REAL (8081)**. DEMO verwendet die Datenbank `Roomies`, REAL verwendet `RoomiesReal`. Die PowerShell-Alternative steht im Backend unter `doc/demo-real-environments.md`.
 
-SvelteKit sendet das Auth0-Access-Token aus der Sitzung bei allen serverseitigen API-Anfragen an das JWT-geschützte Spring-Boot-Backend. Bei einer abgelehnten Sitzung meldest du dich ab und erneut an. Die Zuordnung des Auth0-Kontos zu einem Roomies-Mitglied und dessen Haushalt folgt separat.
+Öffne `http://localhost:5173`. Wähle **Roomies → Login** oder **Sign Up** für REAL und **Roomies Demo → Test Login** für DEMO. Nach der Anmeldung zeigt die Navbar die aktive Umgebung. Zum Wechseln meldest du dich ab und wählst erneut. Vor der Umstellung ausgestellte Sitzungen erfordern eine erneute Anmeldung.
+
+SvelteKit sendet das Auth0-Access-Token der Sitzung bei allen API-Aufrufen an das Backend der gewählten Umgebung. Die vorhandene Haushalts- und Mitgliedsauswahl bleibt verfügbar. Die Zuordnung des Auth0-Kontos zu einem Roomies-Mitglied und dessen Haushalt folgt separat.
 
 ## Build und Authentifizierungstests
 
@@ -45,4 +68,4 @@ npm run build
 npm run test:auth
 ```
 
-Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und Backend. Sie prüfen Login, Logout und die Token-Weitergabe für Seiten und Form Actions inklusive paralleler Sitzungen. Sie benötigen keine Zugangsdaten.
+Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und zwei simulierten Backends. Sie prüfen Login, Demo-Passwort, Logout und die Trennung der API-Anfragen und Tokens bei parallelen Sitzungen. Sie benötigen keine Zugangsdaten.

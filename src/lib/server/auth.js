@@ -1,6 +1,8 @@
 import * as oidc from "openid-client";
+import { redirect } from "@sveltejs/kit";
 import { getAuthSettings } from "./auth-config.js";
 import { clearSession, consumeTransaction, writeSession, writeTransaction } from "./auth-cookies.js";
+import { isEnvironment } from "./environments.js";
 
 let provider;
 
@@ -25,14 +27,14 @@ export function authRedirect(location) {
   });
 }
 
-export async function startLogin(event, signup = false) {
-  const settings = getAuthSettings();
-  if (!settings || event.url.origin !== settings.redirectUri.origin) return authRedirect("/?auth=configuration");
-  if (event.locals.session) return authRedirect("/");
+async function loginLocation(event, settings, environment, signup = false) {
+  if (!settings || event.url.origin !== settings.redirectUri.origin) return "/?auth=configuration";
+  if (event.locals.session) return "/";
 
   try {
     const client = await getProvider(settings);
     const transaction = {
+      environment,
       verifier: oidc.randomPKCECodeVerifier(),
       state: oidc.randomState(),
       nonce: oidc.randomNonce(),
@@ -49,10 +51,21 @@ export async function startLogin(event, signup = false) {
       ...(signup && { screen_hint: "signup", prompt: "login" }),
     });
     await writeTransaction(event, settings, transaction);
-    return authRedirect(url);
+    return url.href;
   } catch {
-    return authRedirect("/?auth=unavailable");
+    return "/?auth=unavailable";
   }
+}
+
+export async function startLogin(event, signup = false) {
+  return authRedirect(await loginLocation(event, getAuthSettings(), "REAL", signup));
+}
+
+// Only the password-verified Demo form action may start this transaction.
+export async function startDemoLogin(event) {
+  const settings = getAuthSettings();
+  const location = await loginLocation(event, settings, "DEMO");
+  redirect(303, location, { external: settings ? [settings.issuer.origin] : [] });
 }
 
 export async function finishLogin(event) {
@@ -62,7 +75,7 @@ export async function finishLogin(event) {
 
   const params = event.url.searchParams;
   const states = params.getAll("state");
-  if (!transaction || states.length !== 1 || states[0] !== transaction.state) {
+  if (!isEnvironment(transaction?.environment) || states.length !== 1 || states[0] !== transaction.state) {
     return authRedirect("/?auth=invalid-callback");
   }
   if (params.has("error")) {
@@ -78,7 +91,7 @@ export async function finishLogin(event) {
       expectedNonce: transaction.nonce,
       idTokenExpected: true,
     });
-    await writeSession(event, settings, tokens);
+    await writeSession(event, settings, tokens, transaction.environment);
     return authRedirect("/");
   } catch {
     return authRedirect("/?auth=exchange-failed");

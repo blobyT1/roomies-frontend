@@ -3,8 +3,10 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { EncryptJWT, exportJWK, generateKeyPair, jwtDecrypt, SignJWT } from "jose";
 import { calculatePKCECodeChallenge } from "openid-client";
+import { createDemoPasswordHash } from "#lib/server/demo-password.js";
 import { createMockRoomiesApi } from "./mock-roomies-api.js";
 
 const origin = "https://roomies.test";
@@ -14,9 +16,11 @@ const clientSecret = "test-client-secret";
 const apiToken = "test-api-token";
 const secondApiToken = "other-test-api-token";
 const audience = "https://api.roomies.test";
+const demoPassword = "test-only demo password ä!";
 const pendingCodes = new Map();
 let discoveryAvailable = true;
 const backend = createMockRoomiesApi([apiToken, secondApiToken]);
+const demoBackend = createMockRoomiesApi([apiToken, secondApiToken]);
 let tokenRequests = 0;
 const servers = [];
 const fetchHttp = globalThis.fetch;
@@ -32,10 +36,13 @@ async function listen(handler) {
 before(async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...await exportJWK(publicKey), alg: "RS256", kid: "test-key" };
-  const apiUrl = await listen(backend.handle);
+  const realUrl = await listen(backend.handle);
+  const demoUrl = await listen(demoBackend.handle);
 
   Object.assign(process.env, {
-    API_BASE_URL: apiUrl,
+    API_BASE_URL_REAL: realUrl,
+    API_BASE_URL_DEMO: demoUrl,
+    DEMO_PASSWORD_HASH: await createDemoPasswordHash(demoPassword),
     AUTH0_DOMAIN: new URL(issuer).hostname,
     AUTH0_CLIENT_ID: clientId,
     AUTH0_CLIENT_SECRET: clientSecret,
@@ -125,13 +132,26 @@ function redirectLocation(response) {
   return response.headers.get("location");
 }
 
-async function start(browser, path = "/login") {
-  const response = await browser.request(path);
+function authorizationParams(response) {
   const url = new URL(redirectLocation(response));
   assert.equal(url.href.split("?")[0], `${issuer}authorize`);
   assert.ok(response.headers.getSetCookie().some((cookie) =>
     /^__Host-roomies-transaction=.*; Path=\/;.*HttpOnly; Secure; SameSite=Lax/i.test(cookie)));
   return url.searchParams;
+}
+
+async function start(browser, path = "/login") {
+  return authorizationParams(await browser.request(path));
+}
+
+function unlock(browser, password, requestOrigin = origin) {
+  return browser.request("/demo/unlock", {
+    method: "POST", headers: { origin: requestOrigin, accept: "text/html" }, body: new URLSearchParams({ password }),
+  });
+}
+
+function decryptCookie(browser, kind) {
+  return jwtDecrypt(browser.cookies.get(`__Host-roomies-${kind}`), Buffer.from(process.env.AUTH_SESSION_SECRET, "base64url"));
 }
 
 function prepareCode(params, {
@@ -155,8 +175,8 @@ function submit(browser, path, fields) {
   });
 }
 
-function assertApiRequests(start, token, endpoints) {
-  const requests = backend.requests.slice(start);
+function assertApiRequests(start, token, endpoints, api = backend) {
+  const requests = api.requests.slice(start);
   assert.deepEqual(requests.map(({ method, path }) => `${method} ${path}`).sort(), [...endpoints].sort());
   for (const request of requests) assert.equal(request.authorization, `Bearer ${token}`);
   return requests;
@@ -165,10 +185,15 @@ function assertApiRequests(start, token, endpoints) {
 test("anonymous entry is public, protected pages and actions are guarded", async () => {
   const browser = client();
   const startCount = backend.requests.length;
+  const demoStartCount = demoBackend.requests.length;
   const page = await browser.request("/?householdId=hidden");
   const html = await page.text();
-  assert.match(html, /Willkommen bei Roomies/);
+  assert.match(html, /Welcome to Roomies!/);
+  assert.match(html, /For real shared flats/);
+  assert.match(html, /For development and testing/);
   assert.match(html, /href="\/login"/);
+  assert.match(html, /href="\/signup"/);
+  assert.match(html, /href="\/demo\/unlock"[^>]*>Test Login/);
   assert.match(html, /roomies-theme-mode/);
   assert.doesNotMatch(html, /href="\/chores"/);
   assert.match(page.headers.get("cache-control"), /no-store/);
@@ -182,6 +207,7 @@ test("anonymous entry is public, protected pages and actions are guarded", async
   });
   assert.deepEqual(await action.json(), { type: "redirect", status: 303, location: "/" });
   assert.equal(backend.requests.length, startCount);
+  assert.equal(demoBackend.requests.length, demoStartCount);
 });
 
 test("login and signup initiate PKCE and discovery recovers after an outage", async () => {
@@ -193,7 +219,9 @@ test("login and signup initiate PKCE and discovery recovers after an outage", as
     discoveryAvailable = true;
   }
   const login = await start(browser);
+  assert.equal((await decryptCookie(browser, "transaction")).payload.environment, "REAL");
   const signup = await start(browser, "/signup");
+  assert.equal((await decryptCookie(browser, "transaction")).payload.environment, "REAL");
   assert.equal(login.get("response_type"), "code");
   assert.equal(login.get("audience"), audience);
   assert.equal(login.get("code_challenge_method"), "S256");
@@ -234,11 +262,13 @@ test("login persists an encrypted session, protects logout and keeps tokens out 
   assert.doesNotMatch(cookie, /test-api-token|Test Roomie/);
   const { payload } = await jwtDecrypt(browser.cookies.get("__Host-roomies-session"), Buffer.from(process.env.AUTH_SESSION_SECRET, "base64url"));
   assert.equal(payload.accessToken, apiToken);
+  assert.equal(payload.environment, "REAL");
   assert.equal(browser.cookies.has("__Host-roomies-transaction"), false);
 
   const home = await (await browser.request("/")).text();
   assert.match(home, /Test Roomie/);
   assert.match(home, /Roomies Dashboard/);
+  assert.match(home, /Active environment:<\/span>\s*Roomies\s*<\/span>/);
   assert.doesNotMatch(home, /test-api-token|test-client-secret|auth0\|test-subject/);
   const layoutData = await (await browser.request("/__data.json")).text();
   assert.match(layoutData, /Test Roomie/);
@@ -306,6 +336,7 @@ test("an encrypted session without an access token cannot reach the API", async 
 
 test("every page loads its API data with the current session's token", async () => {
   const browser = await signedInBrowser();
+  const demoStartCount = demoBackend.requests.length;
   const cases = [
     ["/?householdId=household-1&memberId=member-1", /Shared groceries/, ["/api/households", "/api/members", "/api/chores", "/api/shopping-items", "/api/expense-shares", "/api/expenses/expense-1"]],
     ["/chores?householdId=household-1&status=OPEN", /Sweep the kitchen/, ["/api/households", "/api/members", "/api/chores", "/api/chore-rotations", "/api/chores/chore-2"]],
@@ -323,6 +354,7 @@ test("every page loads its API data with the current session's token", async () 
     assert.equal(html.includes(apiToken), false, path);
     assertApiRequests(apiStart, apiToken, endpoints.map((endpoint) => `GET ${endpoint}`));
   }
+  assert.equal(demoBackend.requests.length, demoStartCount);
 });
 
 test("concurrent requests keep different users' API tokens isolated", async () => {
@@ -423,5 +455,199 @@ test("failed detail requests show authorization messages alongside available dat
     assert.match(finances, /You do not have permission/);
   } finally {
     backend.failures.clear();
+  }
+});
+
+test("the Demo form requires the correct password and a same-origin submission", async () => {
+  const browser = client();
+  const page = await browser.request("/demo/unlock?environment=DEMO");
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /name="password"[^>]*type="password"/);
+  assert.equal(browser.cookies.has("__Host-roomies-transaction"), false);
+
+  assert.equal((await unlock(browser, demoPassword, "https://other.test")).status, 403);
+  const denied = await unlock(browser, "wrong password");
+  assert.equal(denied.status, 400);
+  const html = await denied.text();
+  assert.match(html, /Demo access password is incorrect/);
+  assert.doesNotMatch(html, /wrong password|scrypt:/);
+  assert.equal(browser.cookies.has("__Host-roomies-transaction"), false);
+
+  const granted = await unlock(browser, demoPassword);
+  const authorization = authorizationParams(granted);
+  const { payload } = await decryptCookie(browser, "transaction");
+  assert.equal(payload.environment, "DEMO");
+  assert.equal(payload.state, authorization.get("state"));
+  assert.ok(payload.exp <= Math.floor(Date.now() / 1000) + 600);
+  assert.equal(browser.cookies.has("__Host-roomies-session"), false);
+  assert.equal(redirectLocation(await browser.request("/shopping")), "/");
+});
+
+test("URL and browser-supplied cookies cannot select Demo without the password", async () => {
+  const browser = client();
+  browser.cookies.set("demo", "true");
+  browser.cookies.set("environment", "DEMO");
+  const realStart = await start(browser, "/login?environment=DEMO&mode=DEMO&demo=true");
+  const transaction = await decryptCookie(browser, "transaction");
+  assert.equal(transaction.payload.environment, "REAL");
+  const signup = await start(browser, "/signup?environment=DEMO");
+  assert.equal((await decryptCookie(browser, "transaction")).payload.environment, "REAL");
+  assert.notEqual(signup.get("state"), realStart.get("state"));
+  assert.equal(redirectLocation(await browser.request(`${prepareCode(signup)}&environment=DEMO`)), "/");
+  assert.equal((await decryptCookie(browser, "session")).payload.environment, "REAL");
+  assert.equal(redirectLocation(await browser.request("/demo/unlock")), "/");
+  assert.equal(redirectLocation(await unlock(browser, demoPassword)), "/");
+  assert.equal(browser.cookies.has("__Host-roomies-transaction"), false);
+});
+
+test("invalid or missing environment in an authenticated cookie fails closed", async () => {
+  const key = Buffer.from(process.env.AUTH_SESSION_SECRET, "base64url");
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+  for (const environment of [undefined, "UNRECOGNIZED"]) {
+    const browser = await signedInBrowser();
+    const { payload, protectedHeader } = await decryptCookie(browser, "session");
+    payload.environment = environment;
+    browser.cookies.set("__Host-roomies-session", await new EncryptJWT(payload).setProtectedHeader(protectedHeader).encrypt(key));
+    const entry = redirectLocation(await browser.request("/shopping"));
+    assert.equal(entry, "/?auth=expired");
+    assert.match(await (await browser.request(entry)).text(), /Welcome to Roomies!/);
+  }
+  assert.equal(backend.requests.length, realStart);
+  assert.equal(demoBackend.requests.length, demoStart);
+
+  const callbackBrowser = client();
+  const params = await start(callbackBrowser);
+  const { payload, protectedHeader } = await decryptCookie(callbackBrowser, "transaction");
+  delete payload.environment;
+  callbackBrowser.cookies.set("__Host-roomies-transaction", await new EncryptJWT(payload).setProtectedHeader(protectedHeader).encrypt(key));
+  const beforeExchange = tokenRequests;
+  assert.equal(redirectLocation(await callbackBrowser.request(prepareCode(params))), "/?auth=invalid-callback");
+  assert.equal(tokenRequests, beforeExchange);
+});
+
+test("Demo authentication proof expires before a delayed callback", async (context) => {
+  const browser = client();
+  const auth = authorizationParams(await unlock(browser, demoPassword));
+  const callback = prepareCode(auth);
+  const beforeExchange = tokenRequests;
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  context.mock.timers.tick(601_000);
+  assert.equal(redirectLocation(await browser.request(callback)), "/?auth=invalid-callback");
+  assert.equal(browser.cookies.size, 0);
+  assert.equal(tokenRequests, beforeExchange);
+});
+
+test("Demo callback retains the selected environment and routes calls exclusively to its backend", async () => {
+  const browser = client();
+  const authorization = authorizationParams(await unlock(browser, demoPassword));
+  const callback = prepareCode(authorization, { accessToken: secondApiToken, subject: "auth0|demo-owner" });
+  assert.equal(redirectLocation(await browser.request(`${callback}&environment=REAL`)), "/");
+  const { payload } = await decryptCookie(browser, "session");
+  assert.equal(payload.environment, "DEMO");
+  assert.equal(payload.accessToken, secondApiToken);
+  assert.equal(browser.cookies.has("__Host-roomies-transaction"), false);
+
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+  const page = await (await browser.request("/?environment=REAL")).text();
+  assert.match(page, /Active environment:<\/span>\s*Roomies Demo\s*<\/span>/);
+  assert.match(page, /Roomies Dashboard/);
+  assert.doesNotMatch(page, /other-test-api-token|scrypt:/);
+  const shoppingPath = "/shopping?householdId=household-1&environment=REAL";
+  assert.match(await (await browser.request(shoppingPath)).text(), /Test milk/);
+  assert.equal((await (await submit(browser, `${shoppingPath}&/createItem`, { name: "Coffee" })).json()).type, "success");
+  assert.equal((await (await submit(browser, `${shoppingPath}&/buyItem`, { itemId: "item-1" })).json()).type, "success");
+  assertApiRequests(demoStart, secondApiToken, [
+    "GET /api/households", "GET /api/households", "GET /api/shopping-items",
+    "POST /api/shopping-items", "GET /api/shopping-items", "PUT /api/shopping-items/item-1/buy",
+  ], demoBackend);
+  assert.equal(backend.requests.length, realStart);
+
+  demoBackend.failures.set("GET /api/households", 403);
+  try {
+    const denied = await (await browser.request("/")).text();
+    assert.match(denied, /Dieses Auth0-Konto hat keinen Zugriff auf Roomies Demo/);
+  } finally {
+    demoBackend.failures.clear();
+  }
+});
+
+test("concurrent Real and Demo sessions keep their environment and Bearer token separate", async () => {
+  const demo = client();
+  const [real, demoGrant] = await Promise.all([signedInBrowser(), unlock(demo, demoPassword)]);
+  const demoCode = prepareCode(authorizationParams(demoGrant), { accessToken: secondApiToken, subject: "auth0|demo-owner" });
+  assert.equal(redirectLocation(await demo.request(demoCode)), "/");
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+
+  const results = await Promise.all([
+    real.request("/shopping?householdId=household-1&environment=DEMO"),
+    demo.request("/shopping?householdId=household-1&environment=REAL"),
+  ]);
+  for (const result of results) assert.match(await result.text(), /Test milk/);
+  const paths = ["GET /api/households", "GET /api/shopping-items"];
+  assertApiRequests(realStart, apiToken, paths);
+  assertApiRequests(demoStart, secondApiToken, paths, demoBackend);
+});
+
+test("logout clears pending Demo proof and established Demo sessions", async () => {
+  const browser = client();
+  const pending = prepareCode(authorizationParams(await unlock(browser, demoPassword)));
+  const pendingLogout = new URL(redirectLocation(await browser.request("/logout", { method: "POST", headers: { origin } })));
+  assert.equal(pendingLogout.pathname, "/v2/logout");
+  assert.equal(browser.cookies.size, 0);
+  assert.equal(redirectLocation(await browser.request(pending)), "/?auth=invalid-callback");
+
+  const code = prepareCode(authorizationParams(await unlock(browser, demoPassword)));
+  assert.equal(redirectLocation(await browser.request(code)), "/");
+  const logout = new URL(redirectLocation(await browser.request("/logout", { method: "POST", headers: { origin } })));
+  assert.equal(logout.pathname, "/oidc/logout");
+  assert.equal(browser.cookies.size, 0);
+  assert.equal(redirectLocation(await browser.request("/shopping?environment=DEMO")), "/");
+  assert.match(await (await browser.request("/")).text(), /Choose how you want to continue/);
+});
+
+test("Demo password attempts are limited even across new browser sessions", async (context) => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal((await unlock(client(), "wrong password")).status, 400);
+  }
+  const browser = client();
+  const limited = await unlock(browser, demoPassword);
+  assert.equal(limited.status, 429);
+  assert.match(await limited.text(), /Too many Demo password attempts/);
+  assert.equal(browser.cookies.size, 0);
+
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  context.mock.timers.tick(901_000);
+  assert.ok(authorizationParams(await unlock(browser, demoPassword)).get("state"));
+});
+
+test("all palettes and light/dark preferences are restored on both entry screens and the dashboard", async () => {
+  const guest = client();
+  const real = await signedInBrowser();
+  const demo = client();
+  assert.equal(redirectLocation(await demo.request(prepareCode(authorizationParams(await unlock(demo, demoPassword))))), "/");
+  const palettes = ["green", "blue", "yellow", "red", "orange", "violet"];
+
+  for (const [browser, path] of [[guest, "/"], [guest, "/demo/unlock"], [real, "/"], [demo, "/"]]) {
+    const response = await browser.request(path);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.match(html, /id="roomies-theme-mode"/);
+    assert.match(html, /id="roomies-theme-palette"/);
+    const bootstrapTheme = html.match(/<script>\s*(try\s*\{[\s\S]*?)<\/script>/)?.[1];
+    assert.ok(bootstrapTheme);
+    for (const palette of palettes) {
+      assert.ok(html.includes(`value="${palette}"`));
+      for (const mode of ["light", "dark"]) {
+        const dataset = { bsTheme: "light", roomiesPalette: "green" };
+        runInNewContext(bootstrapTheme, {
+          document: { documentElement: { dataset } },
+          localStorage: { getItem: () => JSON.stringify({ mode, palette }) },
+        });
+        assert.deepEqual(dataset, { bsTheme: mode, roomiesPalette: palette });
+      }
+    }
   }
 });

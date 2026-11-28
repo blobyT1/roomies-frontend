@@ -1,5 +1,6 @@
 import { dev } from "$app/env";
 import { EncryptJWT, jwtDecrypt } from "jose";
+import { isEnvironment } from "./environments.js";
 
 const transactionLifetime = 10 * 60;
 const sessionLifetime = 8 * 60 * 60;
@@ -56,16 +57,17 @@ export function consumeTransaction(event, settings) {
   return readCookie(sealed, settings, "transaction");
 }
 
-export async function writeSession(event, settings, tokens) {
+export async function writeSession(event, settings, tokens, environment) {
   const claims = tokens.claims();
   const accessLifetime = tokens.expiresIn();
   const now = Math.floor(Date.now() / 1000);
   const expiry = Math.min(claims?.exp, now + accessLifetime, now + sessionLifetime);
-  if (!claims?.sub || !tokens.access_token || tokens.token_type.toLowerCase() !== "bearer"
+  if (!isEnvironment(environment) || !claims?.sub || !tokens.access_token || tokens.token_type.toLowerCase() !== "bearer"
     || !Number.isFinite(expiry) || expiry <= now) throw new Error("Invalid token lifetime or identity");
 
   const email = claims.email ?? null;
   await writeCookie(event, settings, "session", {
+    environment,
     user: { sub: claims.sub, name: claims.name || claims.nickname || email || "Roomies user", email },
     accessToken: tokens.access_token,
     logoutHint: typeof claims.sid === "string" ? claims.sid : null,
@@ -80,7 +82,7 @@ export async function loadSession(event, settings) {
   const name = cookieName(event, "session");
   const sealed = event.cookies.get(name);
   const session = await readCookie(sealed, settings, "session");
-  if (typeof session?.accessToken === "string" && session.accessToken.trim()) {
+  if (isEnvironment(session?.environment) && typeof session.accessToken === "string" && session.accessToken.trim()) {
     return { session, needsReauthentication: false };
   }
   if (sealed) event.cookies.delete(name, cookieOptions(event));

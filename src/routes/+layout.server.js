@@ -4,6 +4,7 @@ export function load({ locals, url }) {
   const user = locals.session?.user;
   return {
     user: user ? { name: user.name, email: user.email } : null,
+    environment: locals.session?.environment ?? null,
     needsReauthentication: locals.needsReauthentication,
   };
 }
