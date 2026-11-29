@@ -1,10 +1,10 @@
 <script>
   import { enhance } from "$app/forms";
-  import { navigating, page } from "$app/state";
+  import { navigating } from "$app/state";
 
   let { data, form } = $props();
   let { households, householdId, members, error } = $derived(data);
-  let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
+  let feedback = $derived(form?.householdId === householdId ? form : null);
   let loading = $derived(navigating.to?.route.id === "/members");
   let submitting = $state(false);
 
@@ -28,7 +28,7 @@
 <h1 class="mb-2">Members</h1>
 <p class="lead mb-4">View your shared flat members.</p>
 
-{#if households.length > 0}
+{#if data.environment === "DEMO" && households.length > 0}
   <form class="col-sm-8 col-md-6 col-lg-4 mb-4" method="get">
     <label class="form-label fw-semibold" for="household">Household</label>
     <select class="form-select" id="household" name="householdId" value={householdId}
@@ -51,7 +51,15 @@
     <p class="alert alert-danger" role="alert">{feedback.error}</p>
   {/if}
 
-  {#if householdId}
+  {#if data.membership}
+    <p class="text-body-secondary">
+      {#if data.membership.role === "ADMIN"}
+        <a class="roomies-link" href={`/household?householdId=${encodeURIComponent(householdId)}#invite-members`}>Invite members</a> with a Join Code.
+      {:else}
+        Ask your household admin for a Join Code to invite someone.
+      {/if}
+    </p>
+  {:else if householdId}
     {#key householdId}
       <details class="card mb-4" open={Boolean(feedback?.values)}>
         <summary class="fw-semibold roomies-accent-text p-3">Add a member</summary>
@@ -88,12 +96,29 @@
     {:else}
       <ul class="list-group" aria-label="Household members">
         {#each members as member (member.id)}
-          <li class="list-group-item d-flex justify-content-between align-items-start gap-3 py-3">
-            <div class="text-break">
-              <strong class="d-block">{member.name}</strong>
-              <div class="small text-body-secondary">{member.email}</div>
+          <li class="list-group-item py-3">
+            <div class="d-flex justify-content-between align-items-start gap-3">
+              <div class="text-break">
+                <strong class="d-block">{member.name}</strong>
+                <div class="small text-body-secondary">{member.email}</div>
+              </div>
+              <div class="d-flex flex-wrap justify-content-end gap-1">
+                <span class="badge {member.role === 'ADMIN' ? 'roomies-tint roomies-accent-text' : 'text-bg-secondary'}">{member.role}</span>
+                {#if data.membership}
+                  <span class="badge {member.status === 'ACTIVE' ? 'text-bg-success' : 'text-bg-secondary'}">{member.status}</span>
+                {/if}
+              </div>
             </div>
-            <span class="badge {member.role === 'ADMIN' ? 'roomies-tint roomies-accent-text' : 'text-bg-secondary'}">{member.role}</span>
+            {#if data.membership?.role === "ADMIN" && member.status === "ACTIVE" && member.role === "MEMBER" && member.id !== data.membership.memberId}
+              <details class="mt-2">
+                <summary class="roomies-accent-text small">Deactivate {member.name}</summary>
+                <form class="mt-2" method="post" action={`?householdId=${encodeURIComponent(householdId)}&/deactivateMember`} use:enhance={enhanceMemberForm}>
+                  <input type="hidden" name="memberId" value={member.id} />
+                  <p class="small mb-2">This member will lose access to the household. Historical records and unpaid expense shares will be kept.</p>
+                  <button type="submit" class="btn btn-sm btn-outline-danger" disabled={submitting}>Confirm deactivation</button>
+                </form>
+              </details>
+            {/if}
           </li>
         {/each}
       </ul>

@@ -2,6 +2,7 @@ import { text } from "node:stream/consumers";
 
 const householdId = "household-1";
 const expenseId = "expense-1";
+const household = { id: householdId, name: "Test Household", address: "Wiesenweg 1", place: "Winterthur" };
 const members = [
   { id: "member-1", householdId, name: "Test Member", email: "test@example.test", role: "ADMIN" },
   { id: "member-2", householdId, name: "Second Member", email: "second@example.test", role: "MEMBER" },
@@ -13,7 +14,8 @@ const chores = [
 const expense = { id: expenseId, title: "Shared groceries", amount: 10, date: "2026-11-21", deadline: "2026-12-01", createdByMemberId: "member-2" };
 
 const getResponses = {
-  "/api/households": () => [{ id: householdId, name: "Test Household", address: "Wiesenweg 1", place: "Winterthur" }],
+  "/api/households": () => [household],
+  "/api/households/household-1": () => household,
   "/api/members": () => members,
   "/api/chores": ({ status }) => chores.filter((chore) => !status || status === chore.status),
   "/api/chores/chore-2": () => chores[1],
@@ -42,10 +44,16 @@ const mutationResponses = {
   "PUT /api/expense-shares/share-1/pay": [200, {}],
 };
 
-export function createMockRoomiesApi(tokens) {
+export function createMockRoomiesApi(tokens, { real = false } = {}) {
   const requests = [];
   const failures = new Map();
+  const overrides = new Map();
   const acceptedHeaders = new Set(tokens.map((token) => `Bearer ${token}`));
+  const memberships = new Map(tokens.map((token, index) => {
+    const member = members[index];
+    return [`Bearer ${token}`, [{ householdId, householdName: household.name,
+      memberId: member.id, memberName: member.name, role: member.role }]];
+  }));
 
   async function handle(request, response) {
     const { method, headers } = request;
@@ -54,15 +62,17 @@ export function createMockRoomiesApi(tokens) {
     const params = Object.fromEntries(url.searchParams);
     const rawBody = await text(request);
     const body = rawBody ? JSON.parse(rawBody) : null;
-    requests.push({ method, path, params, body, authorization: headers.authorization });
+    const call = { method, path, params, body, authorization: headers.authorization };
+    requests.push(call);
 
     const key = `${method} ${path}`;
     const failure = acceptedHeaders.has(headers.authorization) ? failures.get(key) : 401;
     const [status, value] = failure ? [failure, { message: "Private backend diagnostic" }]
-      : method === "GET" && getResponses[path] ? [200, getResponses[path](params)]
-      : mutationResponses[key] ?? [404, {}];
-    response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
+      : overrides.get(key)?.(call) ?? (key === "GET /api/onboarding/memberships" && real
+        ? [200, memberships.get(headers.authorization) ?? []]
+        : method === "GET" && getResponses[path] ? [200, getResponses[path](params)] : mutationResponses[key] ?? [404, {}]);
+    response.writeHead(status, { "content-type": "application/json" }).end(status === 204 ? "" : JSON.stringify(value));
   }
 
-  return { requests, failures, handle };
+  return { requests, failures, overrides, memberships, handle };
 }

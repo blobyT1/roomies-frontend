@@ -1,4 +1,5 @@
 import { apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 
 const expenseDetailsUnavailable = "Ausgabendetails derzeit nicht verfügbar";
 
@@ -58,8 +59,8 @@ const authMessages = new Map([
 
 export async function load(event) {
   const { url, locals } = event;
-  const requestedHouseholdId = url.searchParams.get("householdId");
-  const requestedMemberId = url.searchParams.get("memberId");
+  const requestedHouseholdId = selectedHouseholdId(event);
+  const requestedMemberId = locals.householdContext?.membership.memberId ?? url.searchParams.get("memberId");
   const result = {
     households: [], householdId: "", members: [], memberId: "", chores: [], shoppingItems: [], payments: [],
     householdError: "", choreError: "", memberError: "", shoppingError: "", paymentError: "",
@@ -68,8 +69,7 @@ export async function load(event) {
   const api = createApiClient(event);
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
+    result.households = await loadHouseholds(api, locals.householdContext);
   } catch (error) {
     if (locals.session.environment === "DEMO" && apiStatus(error) === 403) {
       return { ...result, householdError: "Dieses Auth0-Konto hat keinen Zugriff auf Roomies Demo. Melde dich mit dem freigegebenen Demo-Konto an." };

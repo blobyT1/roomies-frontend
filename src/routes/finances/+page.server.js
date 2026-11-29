@@ -1,11 +1,12 @@
 import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 import { parseExpenseAmount } from "./amounts.js";
 
 async function loadMembers(api, householdId) {
   const { data } = await api.get("/api/members", { params: { householdId } });
   return data.filter((member) => member.householdId === householdId)
-    .map(({ id, name }) => ({ id, name }));
+    .map((member) => ({ id: member.id, name: member.name, active: isActiveMember(member) }));
 }
 
 async function loadExpenses(api, members) {
@@ -32,18 +33,18 @@ function isValidDate(value) {
 }
 
 export async function load(event) {
-  const { url } = event;
+  const { url, locals } = event;
   const api = createApiClient(event);
-  const requestedHouseholdId = url.searchParams.get("householdId");
+  const requestedHouseholdId = selectedHouseholdId(event);
+  const context = locals.householdContext;
   const requestedActingMemberId = url.searchParams.get("actingMemberId");
   const result = {
-    households: [], householdId: "", members: [], actingMemberId: "", expenses: [],
+    households: [], householdId: "", members: [], actingMemberId: context?.membership.memberId ?? "", expenses: [],
     householdError: "", membersError: "", expensesError: "",
   };
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
+    result.households = await loadHouseholds(api, context);
   } catch (error) {
     return { ...result, householdError: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
@@ -61,7 +62,7 @@ export async function load(event) {
   }
 
   const memberIds = new Set(result.members.map(({ id }) => id));
-  if (memberIds.has(requestedActingMemberId)) result.actingMemberId = requestedActingMemberId;
+  if (!context && memberIds.has(requestedActingMemberId)) result.actingMemberId = requestedActingMemberId;
 
   let expenses;
   try {
@@ -83,9 +84,10 @@ export async function load(event) {
 
 export const actions = {
   createExpense: async (event) => {
-    const { request, url } = event;
+    const { request, locals } = event;
     const api = createApiClient(event);
-    const householdId = url.searchParams.get("householdId");
+    const householdId = selectedHouseholdId(event);
+    const membership = locals.householdContext?.membership;
     const formData = await request.formData();
     const memberIds = formData.getAll("memberIds").map((value) => typeof value === "string" ? value : "");
     const values = {
@@ -94,7 +96,7 @@ export const actions = {
       date: readText(formData, "date"),
       deadline: readText(formData, "deadline"),
       notes: readText(formData, "notes"),
-      createdByMemberId: readText(formData, "createdByMemberId"),
+      createdByMemberId: membership?.memberId ?? readText(formData, "createdByMemberId"),
       memberIds,
     };
     const context = { householdId, values };
@@ -113,9 +115,9 @@ export const actions = {
 
     try {
       const members = await loadMembers(api, householdId);
-      const householdMemberIds = new Set(members.map(({ id }) => id));
+      const householdMemberIds = new Set(members.filter(({ active }) => !membership || active).map(({ id }) => id));
       if (![values.createdByMemberId, ...memberIds].every((id) => householdMemberIds.has(id))) {
-        return fail(400, { ...context, error: "Choose a recorder and participants from the selected household." });
+        return fail(400, { ...context, error: membership ? "Choose active participants from the selected household." : "Choose a recorder and participants from the selected household." });
       }
 
       await api.post("/api/expenses", {
@@ -137,10 +139,11 @@ export const actions = {
   },
 
   confirmPayment: async (event) => {
-    const { request, url } = event;
+    const { request, url, locals } = event;
     const api = createApiClient(event);
-    const householdId = url.searchParams.get("householdId");
-    const memberId = url.searchParams.get("actingMemberId");
+    const householdId = selectedHouseholdId(event);
+    const membership = locals.householdContext?.membership;
+    const memberId = membership?.memberId ?? url.searchParams.get("actingMemberId");
     const formData = await request.formData();
     const expenseId = readText(formData, "expenseId");
     const shareId = readText(formData, "shareId");
@@ -161,6 +164,9 @@ export const actions = {
       const shares = await loadShares(api, expenseId, memberIds);
       const share = shares.find(({ id }) => id === shareId);
       if (!share) return fail(404, { householdId, error: unavailable });
+      if (membership && share.memberId !== memberId) {
+        return fail(403, { householdId, error: "You can only confirm payment for your own share." });
+      }
       if (share.memberId !== memberId || share.status !== "OPEN") {
         return fail(400, { householdId, error: unavailablePayment });
       }

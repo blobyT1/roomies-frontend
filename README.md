@@ -59,7 +59,15 @@ Starte im separaten Backend-Projekt über VS Code **Run and Debug** die Konfigur
 
 Öffne `http://localhost:5173`. Wähle **Roomies → Login** oder **Sign Up** für REAL und **Roomies Demo → Test Login** für DEMO. Nach der Anmeldung zeigt die Navbar die aktive Umgebung. Zum Wechseln meldest du dich ab und wählst erneut. Vor der Umstellung ausgestellte Sitzungen erfordern eine erneute Anmeldung.
 
-SvelteKit sendet das Auth0-Access-Token der Sitzung bei allen API-Aufrufen an das Backend der gewählten Umgebung. Die vorhandene Haushalts- und Mitgliedsauswahl bleibt verfügbar. Die Zuordnung des Auth0-Kontos zu einem Roomies-Mitglied und dessen Haushalt folgt separat.
+SvelteKit sendet das Auth0-Access-Token der Sitzung bei allen API-Aufrufen an das Backend der gewählten Umgebung. In DEMO bleiben die manuellen WG- und Mitgliedsselektoren verfügbar.
+
+### Onboarding und WG-Verwaltung in REAL
+
+Nach der Anmeldung führt Roomies Konten ohne aktive WG-Mitgliedschaft zum Onboarding. Dort kannst du eine WG gründen oder mit einem Join Code beitreten. Name und E-Mail werden aus dem Auth0-Profil vorbelegt und können geändert werden. Nach der Gründung zeigt die Bestätigung den ersten Join Code und sein Ablaufdatum. Kopiere ihn, bevor du zur WG weitergehst.
+
+Roomies prüft die aktive Mitgliedschaft und Rolle serverseitig bei jedem Zugriff. Eine einzelne WG wird automatisch gewählt. Bei mehreren Mitgliedschaften kannst du in der Navbar wechseln. Die Auswahl bleibt über `householdId` in der Navigation erhalten und wird zusätzlich als geprüfte Browserpräferenz gespeichert.
+
+Unter **Household** können ADMINs neue Join Codes erzeugen und kopieren. Der vorherige Code wird dabei ungültig. Unter **Members** können ADMINs aktive MEMBER der aktuellen WG nach Bestätigung deaktivieren. Die Historie und offene Ausgabenanteile bleiben sichtbar. **Create or join another household** führt zurück zum Onboarding.
 
 ## Build und Authentifizierungstests
 
@@ -68,4 +76,4 @@ npm run build
 npm run test:auth
 ```
 
-Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und zwei simulierten Backends. Sie prüfen Login, Demo-Passwort, Logout und die Trennung der API-Anfragen und Tokens bei parallelen Sitzungen. Sie benötigen keine Zugangsdaten.
+Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und zwei simulierten Backends. Sie prüfen die Umgebungstrennung, die WG-Mitgliedschaft und die Rollenprüfungen für Onboarding und Verwaltung. Sie benötigen keine Zugangsdaten.

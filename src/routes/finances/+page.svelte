@@ -7,13 +7,14 @@
   let { data, form } = $props();
   let { households, householdId, members, actingMemberId, expenses, householdError, membersError, expensesError } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
-  let actingMemberName = $derived(memberNames.get(actingMemberId));
-  let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
+  let eligibleMembers = $derived(data.membership ? members.filter(({ active }) => active) : members);
+  let actingMemberName = $derived(data.membership?.memberName ?? memberNames.get(actingMemberId));
+  let feedback = $derived(form?.householdId === householdId ? form : null);
   let loading = $derived.by(() => {
     const destination = navigating.to;
     return destination?.route.id === "/finances"
       && ((destination.url.searchParams.get("householdId") ?? "") !== householdId
-        || (destination.url.searchParams.get("actingMemberId") ?? "") !== actingMemberId);
+        || (!data.membership && (destination.url.searchParams.get("actingMemberId") ?? "") !== actingMemberId));
   });
   let submitting = $state(false);
 
@@ -71,7 +72,7 @@
 
   function financesQuery(filter) {
     const params = new URLSearchParams({ householdId });
-    if (actingMemberId) params.set("actingMemberId", actingMemberId);
+    if (!data.membership && actingMemberId) params.set("actingMemberId", actingMemberId);
     if (filter !== "all") params.set("filter", filter);
     return `?${params}`;
   }
@@ -109,7 +110,7 @@
 <h1 class="mb-2">Finances</h1>
 <p class="lead mb-4">Manage shared expenses.</p>
 
-{#if households.length > 0}
+{#if data.environment === "DEMO" && households.length > 0}
   <div class="row g-3 mb-4">
     <form class="col-sm-6 col-lg-4" method="get">
       {#if activeFilter.id !== "all"}<input type="hidden" name="filter" value={activeFilter.id} />{/if}
@@ -183,11 +184,11 @@
       </section>
     </div>
 
-    {#if members.length > 0}
+    {#if eligibleMembers.length > 0}
       {#key householdId}
         <details class="card mb-4" open={Boolean(feedback?.values)}>
           <summary class="fw-semibold roomies-accent-text p-3">Add an expense</summary>
-          <CreateExpenseForm {members} values={feedback?.values} action={`${actionQuery}/createExpense`}
+          <CreateExpenseForm members={eligibleMembers} recorderName={data.membership?.memberName} values={feedback?.values} action={`${actionQuery}/createExpense`}
             {submitting} {enhanceMutation} />
         </details>
       {/key}

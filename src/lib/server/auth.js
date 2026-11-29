@@ -3,6 +3,7 @@ import { redirect } from "@sveltejs/kit";
 import { getAuthSettings } from "./auth-config.js";
 import { clearSession, consumeTransaction, writeSession, writeTransaction } from "./auth-cookies.js";
 import { isEnvironment } from "./environments.js";
+import { clearHouseholdPreference } from "./household-context.js";
 
 let provider;
 
@@ -107,6 +108,7 @@ export async function logout(event) {
 
   const logoutHint = event.locals.session?.logoutHint;
   clearSession(event);
+  clearHouseholdPreference(event);
   if (!settings) return authRedirect("/?auth=logout-failed");
 
   if (logoutHint) {

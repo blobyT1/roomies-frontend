@@ -7,11 +7,12 @@
     households, householdId, members, memberId, chores, shoppingItems, payments,
     householdError, choreError, memberError, shoppingError, paymentError,
   } = $derived(data);
-  let selectedMember = $derived(members.find(({ id }) => id === memberId));
+  let selectedMember = $derived(data.membership ? { name: data.membership.memberName } : members.find(({ id }) => id === memberId));
   let loading = $derived(navigating.to?.route.id === "/");
-  let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, actingMemberId: memberId, status: "MINE" })}`);
+  let actorParams = $derived(data.membership ? {} : { actingMemberId: memberId });
+  let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, ...actorParams, status: "MINE" })}`);
   let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
-  let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, actingMemberId: memberId, filter: "my-debts" })}`);
+  let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, ...actorParams, filter: "my-debts" })}`);
 
   function formatDeadline(deadline) {
     const [year, month, day] = deadline.split("-");
@@ -76,7 +77,7 @@
   </h1>
 </header>
 
-{#if households.length > 0}
+{#if data.environment === "DEMO" && households.length > 0}
   <div class="row g-3 mb-4">
     <form class="col-sm-6 col-lg-4" method="get">
       <label class="form-label fw-semibold" for="household">Haushalt</label>

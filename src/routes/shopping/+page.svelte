@@ -1,10 +1,9 @@
 <script>
   import { enhance } from "$app/forms";
-  import { page } from "$app/state";
 
   let { data, form } = $props();
   let { households, householdId, status, items, error } = $derived(data);
-  let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
+  let feedback = $derived(form?.householdId === householdId ? form : null);
   let actionQuery = $derived(`${shoppingQuery(householdId, status)}&`);
   let submitting = $state(false);
 
@@ -34,7 +33,7 @@
 <h1 class="mb-2">Shopping List</h1>
 <p class="lead mb-4">Keep track of shared groceries.</p>
 
-{#if households.length > 0}
+{#if data.environment === "DEMO" && households.length > 0}
   <form class="col-sm-8 col-md-6 col-lg-4 mb-4" method="get">
     {#if status === "BOUGHT"}<input type="hidden" name="status" value="BOUGHT" />{/if}
     <label class="form-label fw-semibold" for="household">Household</label>

@@ -1,5 +1,6 @@
 import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 
 async function loadShoppingItems(api, householdId, status) {
   const { data } = await api.get("/api/shopping-items", {
@@ -16,13 +17,12 @@ function readText(formData, name) {
 export async function load(event) {
   const { url } = event;
   const api = createApiClient(event);
-  const requestedHouseholdId = url.searchParams.get("householdId");
+  const requestedHouseholdId = selectedHouseholdId(event);
   const status = url.searchParams.get("status") === "BOUGHT" ? "BOUGHT" : "OPEN";
   const result = { households: [], householdId: "", status, items: [], error: "" };
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
+    result.households = await loadHouseholds(api, event.locals.householdContext);
   } catch (error) {
     return { ...result, error: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
@@ -48,9 +48,9 @@ export async function load(event) {
 
 export const actions = {
   createItem: async (event) => {
-    const { request, url } = event;
+    const { request } = event;
     const api = createApiClient(event);
-    const householdId = url.searchParams.get("householdId");
+    const householdId = selectedHouseholdId(event);
     const formData = await request.formData();
     const values = {
       name: readText(formData, "name"),
@@ -86,9 +86,9 @@ export const actions = {
   },
 
   buyItem: async (event) => {
-    const { request, url } = event;
+    const { request } = event;
     const api = createApiClient(event);
-    const householdId = url.searchParams.get("householdId");
+    const householdId = selectedHouseholdId(event);
     const formData = await request.formData();
     const itemId = readText(formData, "itemId");
 

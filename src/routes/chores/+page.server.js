@@ -1,5 +1,6 @@
 import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 import { weekdays } from "./weekdays.js";
 
 const statuses = ["OPEN", "ASSIGNED", "DONE"];
@@ -7,7 +8,7 @@ const statuses = ["OPEN", "ASSIGNED", "DONE"];
 async function loadMembers(api, householdId) {
   const { data } = await api.get("/api/members", { params: { householdId } });
   return data.filter((member) => member.householdId === householdId)
-    .map(({ id, name }) => ({ id, name }));
+    .map((member) => ({ id: member.id, name: member.name, active: isActiveMember(member) }));
 }
 
 async function loadChores(api, householdId, status) {
@@ -20,7 +21,7 @@ async function loadRotations(api, householdId) {
   return data.filter((rotation) => rotation.householdId === householdId);
 }
 
-function getNextMemberId(rotation) {
+function getNextMemberId(rotation, eligibleIds) {
   const { orderedMemberIds, nextMemberIndex, currentChoreId } = rotation;
   if (!Number.isInteger(nextMemberIndex) || nextMemberIndex < 0 || nextMemberIndex >= orderedMemberIds.length) {
     return null;
@@ -28,7 +29,9 @@ function getNextMemberId(rotation) {
 
   // A reserved occurrence still uses nextMemberIndex until the backend advances the plan.
   const offset = currentChoreId ? 1 : 0;
-  return orderedMemberIds[(nextMemberIndex + offset) % orderedMemberIds.length];
+  const start = (nextMemberIndex + offset) % orderedMemberIds.length;
+  if (!eligibleIds) return orderedMemberIds[start];
+  return [...orderedMemberIds.slice(start), ...orderedMemberIds.slice(0, start)].find((id) => eligibleIds.has(id)) ?? null;
 }
 
 async function loadCurrentChore(api, rotation, choresById) {
@@ -56,21 +59,21 @@ function readText(formData, name) {
 }
 
 export async function load(event) {
-  const { url } = event;
+  const { url, locals } = event;
   const api = createApiClient(event);
-  const requestedHouseholdId = url.searchParams.get("householdId");
+  const requestedHouseholdId = selectedHouseholdId(event);
+  const context = locals.householdContext;
   const requestedStatus = url.searchParams.get("status");
   const requestedActingMemberId = url.searchParams.get("actingMemberId");
   const filter = requestedStatus === "MINE" || statuses.includes(requestedStatus) ? requestedStatus : "";
   const status = filter === "MINE" ? "ASSIGNED" : filter || undefined;
   const result = {
-    households: [], householdId: "", filter, chores: [], rotations: [], members: [], actingMemberId: "",
+    households: [], householdId: "", filter, chores: [], rotations: [], members: [], actingMemberId: context?.membership.memberId ?? "",
     householdError: "", choresError: "", rotationsError: "", membersError: "",
   };
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
+    result.households = await loadHouseholds(api, context);
   } catch (error) {
     return { ...result, householdError: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
@@ -89,7 +92,7 @@ export async function load(event) {
 
   if (members.status === "fulfilled") {
     result.members = members.value;
-    if (result.members.some(({ id }) => id === requestedActingMemberId)) {
+    if (!context && result.members.some(({ id }) => id === requestedActingMemberId)) {
       result.actingMemberId = requestedActingMemberId;
     }
   } else {
@@ -107,11 +110,13 @@ export async function load(event) {
   if (rotations.status === "fulfilled") {
     const householdChores = chores.status === "fulfilled" ? chores.value : [];
     const choresById = new Map(householdChores.map((chore) => [chore.id, chore]));
+    const eligibleIds = context && members.status === "fulfilled"
+      ? new Set(members.value.filter(({ active }) => active).map(({ id }) => id)) : null;
     result.rotations = await Promise.all(rotations.value.map(async (rotation) => {
       const { id, title, weekday, points, orderedMemberIds, nextDueDate, currentChoreId, active } = rotation;
       return {
         id, title, weekday, points, orderedMemberIds, nextDueDate, currentChoreId, active,
-        nextMemberId: getNextMemberId(rotation),
+        nextMemberId: getNextMemberId(rotation, eligibleIds),
         ...await loadCurrentChore(api, rotation, choresById),
       };
     }));
@@ -123,13 +128,14 @@ export async function load(event) {
 }
 
 async function changeChore(event, operation) {
-  const { request, url } = event;
+  const { request, url, locals } = event;
   const api = createApiClient(event);
-  const householdId = url.searchParams.get("householdId");
+  const householdId = selectedHouseholdId(event);
+  const membership = locals.householdContext?.membership;
   const formData = await request.formData();
   const choreId = readText(formData, "choreId");
   const assigning = operation === "assign";
-  const memberId = assigning ? readText(formData, "memberId") : url.searchParams.get("actingMemberId");
+  const memberId = assigning ? readText(formData, "memberId") : membership?.memberId ?? url.searchParams.get("actingMemberId");
 
   if (!householdId?.trim() || !choreId || !memberId?.trim()) {
     return fail(400, { householdId, error: "Select a household, a chore and a member." });
@@ -138,8 +144,16 @@ async function changeChore(event, operation) {
   const unavailable = "The chore or member is unavailable in the selected household.";
   try {
     const [chores, members] = await Promise.all([loadChores(api, householdId), loadMembers(api, householdId)]);
-    if (!chores.some(({ id }) => id === choreId) || !members.some(({ id }) => id === memberId)) {
+    const chore = chores.find(({ id }) => id === choreId);
+    const target = members.find(({ id }) => id === memberId);
+    if (!chore || !target) {
       return fail(404, { householdId, error: unavailable });
+    }
+    if (membership && assigning && (!target.active || chore.rotationId)) {
+      return fail(400, { householdId, error: "Choose an active member for a one-time chore. Recurring chores are assigned by their rotation." });
+    }
+    if (membership && !assigning && chore.assignedMemberId !== membership.memberId) {
+      return fail(403, { householdId, error: "You can only complete a chore assigned to you." });
     }
 
     await api.put(`/api/chores/${encodeURIComponent(choreId)}/${operation}`, undefined, {
@@ -159,9 +173,9 @@ async function changeChore(event, operation) {
 
 export const actions = {
   createChore: async (event) => {
-    const { request, url } = event;
+    const { request, locals } = event;
     const api = createApiClient(event);
-    const householdId = url.searchParams.get("householdId");
+    const householdId = selectedHouseholdId(event);
     const formData = await request.formData();
     const values = {
       title: readText(formData, "title"),
@@ -206,9 +220,9 @@ export const actions = {
     try {
       if (weekly) {
         const members = await loadMembers(api, householdId);
-        const householdMemberIds = new Set(members.map(({ id }) => id));
+        const householdMemberIds = new Set(members.filter(({ active }) => !locals.householdContext || active).map(({ id }) => id));
         if (!values.memberIds.every((id) => householdMemberIds.has(id))) {
-          return fail(400, { ...context, error: "Select members from the current household." });
+          return fail(400, { ...context, error: locals.householdContext ? "Select active members from the current household." : "Select members from the current household." });
         }
         await api.post("/api/chore-rotations", { ...chore, weekday: values.weekday, memberIds: values.memberIds });
         return { householdId, success: "Weekly rotation added." };

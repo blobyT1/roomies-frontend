@@ -36,6 +36,10 @@
     { label: "Members", href: "/members" },
     { label: "Household", href: "/household" },
   ];
+
+  function householdHref(href, id = data.membership?.householdId) {
+    return id ? `${href}?${new URLSearchParams({ householdId: id })}` : href;
+  }
 </script>
 
 <svelte:head>
@@ -45,7 +49,7 @@
 
 <nav class="navbar navbar-expand-xl border-bottom roomies-navbar" aria-label="Main navigation">
   <div class="container">
-    <a class="navbar-brand fw-bold me-lg-4" href="/">roomies.</a>
+    <a class="navbar-brand fw-bold me-lg-4" href={householdHref("/")}>roomies.</a>
     <button
       class="navbar-toggler"
       type="button"
@@ -58,7 +62,7 @@
       <span class="navbar-toggler-icon"></span>
     </button>
     <div class="collapse navbar-collapse flex-xl-wrap gap-xl-2" id="navbarNav">
-      {#if data.user}
+      {#if data.user && (data.environment === "DEMO" || data.membership)}
         <ul class="navbar-nav gap-xl-1 pt-2 pt-xl-0">
           {#each navigation as { label, href } (href)}
             {@const active = page.route.id === href}
@@ -67,11 +71,27 @@
                 class="nav-link rounded-2 px-3"
                 class:active
                 aria-current={active ? "page" : undefined}
-                {href}
+                href={householdHref(href)}
               >{label}</a>
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if data.membership}
+        {#if data.memberships.length > 1}
+          <form method="get" action={page.url.pathname} class="d-flex flex-wrap align-items-center gap-2 py-2 py-xl-0">
+            <label class="visually-hidden" for="active-household">Active household</label>
+            <select class="form-select form-select-sm w-auto" id="active-household" name="householdId"
+              value={data.membership.householdId} onchange={(event) => event.currentTarget.form.requestSubmit()}>
+              {#each data.memberships as { householdId, householdName } (householdId)}
+                <option value={householdId}>{householdName}</option>
+              {/each}
+            </select>
+            <noscript><button class="btn btn-sm btn-outline-roomies" type="submit">Switch household</button></noscript>
+          </form>
+        {:else}
+          <span class="small fw-semibold text-break">{data.membership.householdName}</span>
+        {/if}
       {/if}
       <div class="d-flex flex-wrap gap-2 ms-xl-auto flex-shrink-0 pt-2 pb-2 py-xl-0" role="group" aria-label="Theme settings">
         <label class="visually-hidden" for="roomies-theme-mode">Appearance</label>

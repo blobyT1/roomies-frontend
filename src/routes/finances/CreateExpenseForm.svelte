@@ -2,7 +2,7 @@
   import { enhance } from "$app/forms";
   import { amountPattern, formatCents, parseExpenseAmount } from "./amounts.js";
 
-  let { members, values = {}, action, submitting, enhanceMutation } = $props();
+  let { members, recorderName, values = {}, action, submitting, enhanceMutation } = $props();
   let draftAmount = $state(null);
   let draftMemberIds = $state(null);
   let amount = $derived(draftAmount ?? values.amount ?? "");
@@ -52,13 +52,18 @@
         value={values.deadline ?? ""} />
     </div>
     <div class="col-lg-4">
-      <label class="form-label" for="expense-recorder">Created by</label>
-      <select class="form-select" id="expense-recorder" name="createdByMemberId" value={values.createdByMemberId ?? ""} required>
-        <option value="">Select who recorded the expense</option>
-        {#each members as member (member.id)}
-          <option value={member.id}>{member.name}</option>
-        {/each}
-      </select>
+      {#if recorderName !== undefined}
+        <p class="mb-1">Created by</p>
+        <p class="fw-semibold text-break mb-0">{recorderName}</p>
+      {:else}
+        <label class="form-label" for="expense-recorder">Created by</label>
+        <select class="form-select" id="expense-recorder" name="createdByMemberId" value={values.createdByMemberId ?? ""} required>
+          <option value="">Select who recorded the expense</option>
+          {#each members as member (member.id)}
+            <option value={member.id}>{member.name}</option>
+          {/each}
+        </select>
+      {/if}
     </div>
     <div class="col-12">
       <label class="form-label" for="expense-notes">Notes (optional)</label>
