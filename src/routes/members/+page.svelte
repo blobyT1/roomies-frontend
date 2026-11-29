@@ -2,12 +2,14 @@
   import { enhance } from "$app/forms";
   import { navigating } from "$app/state";
   import PageInfo from "#lib/PageInfo.svelte";
+  import { roomieScoreParts } from "#lib/roomie-score-parts.js";
 
   let { data, form } = $props();
   let { households, householdId, members, error, scores, scoreMonth, currentMonth, scoreError } = $derived(data);
   let feedback = $derived(form?.householdId === householdId ? form : null);
   let loading = $derived(navigating.to?.route.id === "/members");
   let submitting = $state(false);
+  let scoreScale = $derived(scores.reduce((highest, { totalScore }) => Math.max(highest, totalScore), 1));
 
   function enhanceMemberForm({ cancel }) {
     if (submitting) {
@@ -159,9 +161,9 @@
                 <th scope="col">Rank</th>
                 <th scope="col">Member</th>
                 <th scope="col">Total score</th>
-                <th scope="col">Chore Points</th>
-                <th scope="col">Shopping Points</th>
-                <th scope="col">Reliability Points</th>
+                {#each roomieScoreParts as { key, label, color } (key)}
+                  <th scope="col"><span class="roomie-score-dot" style:background-color={color} aria-hidden="true"></span> {label}</th>
+                {/each}
               </tr>
             </thead>
             <tbody>
@@ -174,10 +176,15 @@
                       <span class="badge roomies-tint roomies-accent-text">Monthly Winner</span>
                     {/if}
                   </th>
-                  <td class="fw-semibold">{score.totalScore}</td>
-                  <td>{score.chorePoints}</td>
-                  <td>{score.shoppingPoints}</td>
-                  <td>{score.reliabilityPoints}</td>
+                  <td class="fw-semibold">
+                    {score.totalScore}
+                    <div class="score-bar mt-1" aria-hidden="true">
+                      {#each roomieScoreParts as { key, color } (key)}
+                        <span style:width={`${100 * score[key] / scoreScale}%`} style:background-color={color}></span>
+                      {/each}
+                    </div>
+                  </td>
+                  {#each roomieScoreParts as { key } (key)}<td>{score[key]}</td>{/each}
                 </tr>
               {/each}
             </tbody>
@@ -187,3 +194,18 @@
     </section>
   {/if}
 </div>
+
+<style>
+  .score-bar {
+    display: flex;
+    min-width: 7rem;
+    height: 0.6rem;
+    overflow: hidden;
+    border-radius: 1rem;
+    background: var(--roomie-score-track);
+  }
+
+  .score-bar span {
+    flex: 0 0 auto;
+  }
+</style>

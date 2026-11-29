@@ -1,6 +1,7 @@
 <script>
   import { navigating } from "$app/state";
   import PageInfo from "#lib/PageInfo.svelte";
+  import { roomieScoreParts } from "#lib/roomie-score-parts.js";
   import { formatAmount } from "./finances/amounts.js";
 
   let { data } = $props();
@@ -138,16 +139,28 @@
       {:else if !roomieScore}
         <p class="text-body-secondary mb-0">Für dieses Mitglied liegt noch kein Roomie Score für diesen Monat vor.</p>
       {:else}
-        <div class="d-flex flex-wrap align-items-baseline gap-2 mb-2">
-          <strong class="display-5 roomies-accent-text">{roomieScore.totalScore}</strong>
-          <span>Gesamtpunkte</span>
-          <span class="badge roomies-tint roomies-accent-text">Rang {roomieScore.rank}</span>
+        {@const scale = Math.max(1, roomieScore.totalScore)}
+        <div class="d-flex flex-wrap align-items-center gap-4">
+          <div class="score-donut flex-shrink-0" class:score-donut-filled={roomieScore.totalScore > 0}
+            style:--chore-share={`${100 * roomieScore.chorePoints / scale}%`}
+            style:--shopping-share={`${100 * roomieScore.shoppingPoints / scale}%`}>
+            <div class="score-donut-center">
+              <strong class="h2 roomies-accent-text mb-0">{roomieScore.totalScore}</strong>
+              <span class="small text-body-secondary">Gesamtpunkte</span>
+            </div>
+          </div>
+          <div>
+            <dl class="d-flex flex-wrap gap-3 gap-lg-4 mb-2">
+              {#each roomieScoreParts as { key, label, color } (key)}
+                <div>
+                  <dt><span class="roomie-score-dot" style:background-color={color} aria-hidden="true"></span> {label}</dt>
+                  <dd class="mb-0">{roomieScore[key]}</dd>
+                </div>
+              {/each}
+            </dl>
+            <span class="badge roomies-tint roomies-accent-text">Rang {roomieScore.rank}</span>
+          </div>
         </div>
-        <dl class="d-flex flex-wrap gap-4 mb-0">
-          <div><dt>Chore Points</dt><dd class="mb-0">{roomieScore.chorePoints}</dd></div>
-          <div><dt>Shopping Points</dt><dd class="mb-0">{roomieScore.shoppingPoints}</dd></div>
-          <div><dt>Reliability Points</dt><dd class="mb-0">{roomieScore.reliabilityPoints}</dd></div>
-        </dl>
       {/if}
     </section>
     {#if memberError}
@@ -239,3 +252,33 @@
   {/if}
 </div>
 {/if}
+
+<style>
+  .score-donut {
+    display: grid;
+    place-items: center;
+    width: 9rem;
+    height: 9rem;
+    border-radius: 50%;
+    background: var(--roomie-score-track);
+  }
+
+  .score-donut-filled {
+    background: conic-gradient(
+      var(--roomie-score-chore) 0% var(--chore-share),
+      var(--roomie-score-shopping) var(--chore-share) calc(var(--chore-share) + var(--shopping-share)),
+      var(--roomie-score-reliability) calc(var(--chore-share) + var(--shopping-share)) 100%
+    );
+  }
+
+  .score-donut-center {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    width: 75%;
+    height: 75%;
+    border-radius: 50%;
+    background: var(--roomies-surface);
+  }
+</style>

@@ -986,6 +986,9 @@ test("dashboard uses the verified Real member, selected Demo member and current 
   assert.match(realScore, /datetime="2026-12"/);
   assert.match(realScore, /Gesamtpunkte/);
   assert.match(realScore, />25<\/strong>/);
+  assert.match(realScore, /score-donut-filled/);
+  assert.match(realScore, /--chore-share:\s*60%/);
+  assert.match(realScore, /--shopping-share:\s*24%/);
   for (const [label, value] of [["Chore Points", 15], ["Shopping Points", 6], ["Reliability Points", 4]]) {
     assert.match(realScore, new RegExp(`${label}</dt>\\s*<dd[^>]*>${value}</dd>`));
   }
@@ -1032,6 +1035,7 @@ test("leaderboard honors tied winners, keeps historical members and scopes each 
   assert.doesNotMatch(current, /Monthly Winner/);
   const dashboard = extractSection(await (await browser.request("/")).text(), "roomie-score");
   assert.match(dashboard, />0<\/strong>/);
+  assert.doesNotMatch(dashboard, /score-donut-filled/);
 
   const history = extractSection(await (await browser.request(`${path}&month=${previous}`)).text(), "roomie-leaderboard");
   assert.match(history, /type="month"[^>]*value="2026-10"/);
@@ -1039,6 +1043,9 @@ test("leaderboard honors tied winners, keeps historical members and scopes each 
   assert.match(history, /Former Roomie/);
   assert.match(history, /<td>3<\/td>\s*<th scope="row">\s*Second Member/);
   assert.equal(history.match(/Monthly Winner/g)?.length, 2);
+  const bars = [...history.matchAll(/<div class="score-bar[^>]*>([\s\S]*?)<\/div>/g)];
+  assert.deepEqual(bars.map(([, bar]) => [...bar.matchAll(/width:\s*(\d+)%/g)].map(([, width]) => Number(width))),
+    [[60, 24, 16], [60, 24, 16], [20, 16, 4]]);
   assert.doesNotMatch(history, /Wrong Month/);
   assert.match(history, /\/members\?householdId=household-1#roomie-leaderboard[^>]*>Current month/);
 
