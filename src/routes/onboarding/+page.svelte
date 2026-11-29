@@ -1,6 +1,7 @@
 <script>
   import { enhance } from "$app/forms";
   import JoinCode from "#lib/JoinCode.svelte";
+  import PageInfo from "#lib/PageInfo.svelte";
 
   let { data, form } = $props();
   let submitting = $state(false);
@@ -33,7 +34,10 @@
   </div>
 {/snippet}
 
-<h1 class="mb-2">{data.memberships.length ? "Add a household" : "Welcome to Roomies!"}</h1>
+<div class="d-flex align-items-center gap-2 mb-2">
+  <h1 class="mb-0">{data.memberships.length ? "Add a household" : "Welcome to Roomies!"}</h1>
+  <PageInfo title="Household Onboarding" description="Create a new shared flat or join an existing household with a Join Code. Creating a household makes you its admin." />
+</div>
 <p class="lead mb-4">Create a shared flat or join one with a Join Code.</p>
 
 {#if form?.membership}

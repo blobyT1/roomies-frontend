@@ -1,5 +1,6 @@
 <script>
   import { enhance } from "$app/forms";
+  import PageInfo from "#lib/PageInfo.svelte";
   import CreateChoreForm from "./CreateChoreForm.svelte";
   import { weekdays } from "./weekdays.js";
 
@@ -51,7 +52,10 @@
   }
 </script>
 
-<h1 class="mb-2">Chores</h1>
+<div class="d-flex align-items-center gap-2 mb-2">
+  <h1 class="mb-0">Chores</h1>
+  <PageInfo title="Chores" description="Create and assign household tasks, complete your chores and organize weekly rotations. Completed tasks earn Chore Points, with a bonus for meeting deadlines." />
+</div>
 <p class="lead mb-4">Manage household tasks.</p>
 
 {#if data.environment === "DEMO" && households.length > 0}

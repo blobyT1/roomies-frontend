@@ -1,6 +1,7 @@
 <script>
   import { enhance } from "$app/forms";
   import { navigating, page } from "$app/state";
+  import PageInfo from "#lib/PageInfo.svelte";
   import CreateExpenseForm from "./CreateExpenseForm.svelte";
   import { formatAmount, formatCents, shareCents } from "./amounts.js";
 
@@ -107,7 +108,10 @@
   </div>
 {/snippet}
 
-<h1 class="mb-2">Finances</h1>
+<div class="d-flex align-items-center gap-2 mb-2">
+  <h1 class="mb-0">Finances</h1>
+  <PageInfo title="Finances" description="Record shared expenses, split costs between Members and track payments. Paying your share by the deadline earns 3 Reliability Points." />
+</div>
 <p class="lead mb-4">Manage shared expenses.</p>
 
 {#if data.environment === "DEMO" && households.length > 0}

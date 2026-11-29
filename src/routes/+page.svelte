@@ -1,11 +1,12 @@
 <script>
   import { navigating } from "$app/state";
+  import PageInfo from "#lib/PageInfo.svelte";
   import { formatAmount } from "./finances/amounts.js";
 
   let { data } = $props();
   let {
     households, householdId, members, memberId, chores, shoppingItems, payments,
-    householdError, choreError, memberError, shoppingError, paymentError,
+    householdError, choreError, memberError, shoppingError, paymentError, roomieScore, scoreMonth, scoreError,
   } = $derived(data);
   let selectedMember = $derived(data.membership ? { name: data.membership.memberName } : members.find(({ id }) => id === memberId));
   let loading = $derived(navigating.to?.route.id === "/");
@@ -13,6 +14,7 @@
   let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, ...actorParams, status: "MINE" })}`);
   let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
   let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, ...actorParams, filter: "my-debts" })}`);
+  let scoresHref = $derived(`/members?${new URLSearchParams({ householdId })}#roomie-leaderboard`);
 
   function formatDeadline(deadline) {
     const [year, month, day] = deadline.split("-");
@@ -29,7 +31,10 @@
 
 {#if !data.user}
   <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
-    <h1 class="display-5 fw-semibold">Welcome to Roomies!</h1>
+    <div class="d-flex align-items-center gap-2 mb-2">
+      <h1 class="display-5 fw-semibold mb-0">Welcome to Roomies!</h1>
+      <PageInfo title="Welcome to Roomies" description="Choose Roomies to manage a real shared flat, or Roomies Demo to explore the application with test data." />
+    </div>
     <p class="lead mb-0">Choose how you want to continue.</p>
   </header>
   {#if data.authMessage}
@@ -72,9 +77,12 @@
   </div>
 {:else}
 <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
-  <h1 class="display-5 fw-semibold text-break mb-0">
-    {selectedMember && !loading ? `Hallo, ${selectedMember.name}` : "Roomies Dashboard"}
-  </h1>
+  <div class="d-flex align-items-center gap-2">
+    <h1 class="display-5 fw-semibold text-break mb-0">
+      {selectedMember && !loading ? `Hallo, ${selectedMember.name}` : "Roomies Dashboard"}
+    </h1>
+    <PageInfo title="Dashboard" description="See your personal overview, assigned chores, open payments and current monthly Roomie Score." />
+  </div>
 </header>
 
 {#if data.environment === "DEMO" && households.length > 0}
@@ -120,6 +128,28 @@
   {:else if !householdId}
     <p class="text-body-secondary">Wähle einen Haushalt aus.</p>
   {:else}
+    <section class="card card-body mb-4" aria-labelledby="roomie-score">
+      {@render sectionHeading("roomie-score", "Roomie Score", scoresHref, "Zur Rangliste")}
+      <p class="small text-body-secondary mb-2"><time datetime={scoreMonth}>{scoreMonth}</time></p>
+      {#if scoreError}
+        <p class="alert alert-warning mb-0" role="alert">{scoreError}</p>
+      {:else if !selectedMember}
+        <p class="text-body-secondary mb-0">Wähle ein Mitglied aus, um seinen Roomie Score zu sehen.</p>
+      {:else if !roomieScore}
+        <p class="text-body-secondary mb-0">Für dieses Mitglied liegt noch kein Roomie Score für diesen Monat vor.</p>
+      {:else}
+        <div class="d-flex flex-wrap align-items-baseline gap-2 mb-2">
+          <strong class="display-5 roomies-accent-text">{roomieScore.totalScore}</strong>
+          <span>Gesamtpunkte</span>
+          <span class="badge roomies-tint roomies-accent-text">Rang {roomieScore.rank}</span>
+        </div>
+        <dl class="d-flex flex-wrap gap-4 mb-0">
+          <div><dt>Chore Points</dt><dd class="mb-0">{roomieScore.chorePoints}</dd></div>
+          <div><dt>Shopping Points</dt><dd class="mb-0">{roomieScore.shoppingPoints}</dd></div>
+          <div><dt>Reliability Points</dt><dd class="mb-0">{roomieScore.reliabilityPoints}</dd></div>
+        </dl>
+      {/if}
+    </section>
     {#if memberError}
       <p class="alert alert-warning" role="alert">{memberError}</p>
     {:else if members.length === 0}

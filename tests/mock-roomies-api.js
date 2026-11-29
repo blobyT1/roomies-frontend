@@ -17,6 +17,7 @@ const getResponses = {
   "/api/households": () => [household],
   "/api/households/household-1": () => household,
   "/api/members": () => members,
+  "/api/roomie-scores": () => [],
   "/api/chores": ({ status }) => chores.filter((chore) => !status || status === chore.status),
   "/api/chores/chore-2": () => chores[1],
   "/api/chore-rotations": () => [{
@@ -25,7 +26,7 @@ const getResponses = {
     currentChoreId: "chore-2", active: true,
   }],
   "/api/shopping-items": ({ status }) => !status || status === "OPEN"
-    ? [{ id: "item-1", householdId, name: "Test milk", status: "OPEN" }] : [],
+    ? [{ id: "item-1", householdId, name: "Test milk", status: "OPEN", points: 1 }] : [],
   "/api/expenses": ({ createdByMemberId }) => createdByMemberId === expense.createdByMemberId ? [expense] : [],
   "/api/expenses/expense-1": () => expense,
   "/api/expense-shares": () => [{ id: "share-1", expenseId, memberId: "member-1", amountShare: 10, status: "OPEN" }],

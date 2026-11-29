@@ -1,6 +1,7 @@
 import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
+import { currentScoreMonth, isScoreMonth, loadRoomieScores } from "#lib/server/roomie-scores.js";
 
 const householdUnavailable = "This household is unavailable. Select another household.";
 
@@ -17,7 +18,13 @@ async function loadMembers(api, householdId) {
 export async function load(event) {
   const api = createApiClient(event);
   const requestedHouseholdId = selectedHouseholdId(event);
-  const result = { households: [], householdId: "", members: [], error: "" };
+  const currentMonth = currentScoreMonth();
+  const requestedMonth = event.url.searchParams.get("month") || currentMonth;
+  const validMonth = isScoreMonth(requestedMonth) && requestedMonth <= currentMonth;
+  const result = {
+    households: [], householdId: "", members: [], error: "", scores: [],
+    scoreMonth: validMonth ? requestedMonth : currentMonth, currentMonth, scoreError: "",
+  };
 
   try {
     result.households = await loadHouseholds(api, event.locals.householdContext);
@@ -31,11 +38,22 @@ export async function load(event) {
   }
 
   result.householdId = requestedHouseholdId;
-  try {
-    result.members = (await loadMembers(api, result.householdId))
+  const [members, scores] = await Promise.allSettled([
+    loadMembers(api, result.householdId),
+    validMonth ? loadRoomieScores(api, result.householdId, result.scoreMonth) : [],
+  ]);
+  if (members.status === "fulfilled") {
+    result.members = members.value
       .map(({ id, name, email, role, status }) => ({ id, name, email, role, status: status ?? "ACTIVE" }));
-  } catch (error) {
-    result.error = apiErrorMessage(error, "Could not load members for this household. Please try again.");
+  } else {
+    result.error = apiErrorMessage(members.reason, "Could not load members for this household. Please try again.");
+  }
+  if (!validMonth) {
+    result.scoreError = "Choose a valid month up to the current month.";
+  } else if (scores.status === "fulfilled") {
+    result.scores = scores.value;
+  } else {
+    result.scoreError = apiErrorMessage(scores.reason, "Could not load the Roomie Score leaderboard. Please try again.");
   }
 
   return result;

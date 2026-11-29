@@ -1,6 +1,7 @@
 <script>
   import { enhance } from "$app/forms";
   import JoinCode from "#lib/JoinCode.svelte";
+  import PageInfo from "#lib/PageInfo.svelte";
 
   let { data, form } = $props();
   let { households, householdId, error } = $derived(data);
@@ -30,7 +31,10 @@
   }
 </script>
 
-<h1 class="mb-2">Household</h1>
+<div class="d-flex align-items-center gap-2 mb-2">
+  <h1 class="mb-0">Household</h1>
+  <PageInfo title="Household" description="View and manage your shared flat. Admins can generate Join Codes to invite new Members, while all Members can view their household information." />
+</div>
 <p class="lead mb-4">{data.membership ? "View your household and membership." : "View and create households."}</p>
 
 {#if feedback?.success}
