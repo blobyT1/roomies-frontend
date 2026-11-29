@@ -1,4 +1,6 @@
 <script>
+  import PageInfo from "#lib/PageInfo.svelte";
+
   let { form } = $props();
 </script>
 
@@ -6,7 +8,10 @@
   <section class="col-sm-10 col-md-7 col-lg-6 col-xl-5" aria-labelledby="demo-heading">
     <div class="card shadow-sm">
       <div class="card-body p-4 p-md-5">
-        <h1 class="h3 mb-2" id="demo-heading">Roomies Demo</h1>
+        <div class="d-flex align-items-center gap-2 mb-2">
+          <h1 class="h3 mb-0" id="demo-heading">Roomies Demo</h1>
+          <PageInfo title="Roomies Demo" description="Enter the Demo access password and then sign in with Auth0 to use the separate test environment." />
+        </div>
         <p class="text-body-secondary">Enter the Demo access password. Then sign in with Auth0.</p>
 
         {#if form?.error}

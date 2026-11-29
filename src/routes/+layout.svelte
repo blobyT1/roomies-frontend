@@ -80,6 +80,9 @@
       {#if data.membership}
         {#if data.memberships.length > 1}
           <form method="get" action={page.url.pathname} class="d-flex flex-wrap align-items-center gap-2 py-2 py-xl-0">
+            {#if page.route.id === "/members" && page.url.searchParams.has("month")}
+              <input type="hidden" name="month" value={page.url.searchParams.get("month")} />
+            {/if}
             <label class="visually-hidden" for="active-household">Active household</label>
             <select class="form-select form-select-sm w-auto" id="active-household" name="householdId"
               value={data.membership.householdId} onchange={(event) => event.currentTarget.form.requestSubmit()}>

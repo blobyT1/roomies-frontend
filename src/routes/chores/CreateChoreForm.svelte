@@ -1,5 +1,6 @@
 <script>
   import { enhance } from "$app/forms";
+  import { chorePointOptions } from "#lib/points.js";
   import { weekdays } from "./weekdays.js";
 
   let { members, values = {}, action, submitting, enhanceMutation } = $props();
@@ -33,8 +34,10 @@
     </div>
     <div class="col-sm-6 col-lg-3">
       <label class="form-label" for="chore-points">Points</label>
-      <input class="form-control" id="chore-points" name="points" type="number" min="1" max="2147483647" step="1"
-        value={values.points ?? ""} required />
+      <select class="form-select" id="chore-points" name="points"
+        value={chorePointOptions.includes(Number(values.points)) ? Number(values.points) : 1} required>
+        {#each chorePointOptions as points (points)}<option value={points}>{points}</option>{/each}
+      </select>
     </div>
     <div class="col-sm-6 col-lg-3" hidden={weekly}>
       <label class="form-label" for="chore-deadline">Deadline</label>

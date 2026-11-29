@@ -2,6 +2,7 @@ import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 import { weekdays } from "./weekdays.js";
+import { chorePointOptions } from "#lib/points.js";
 
 const statuses = ["OPEN", "ASSIGNED", "DONE"];
 
@@ -192,8 +193,8 @@ export const actions = {
     if (!values.title) return fail(400, { ...context, error: "Enter a title for the chore." });
 
     const points = Number(values.points);
-    if (!Number.isInteger(points) || points < 1 || points > 2_147_483_647) {
-      return fail(400, { ...context, error: "Enter a whole number of points between 1 and 2,147,483,647." });
+    if (!chorePointOptions.includes(points) || String(points) !== values.points) {
+      return fail(400, { ...context, error: "Choose 1, 3, 5, 10 or 15 Chore Points." });
     }
 
     if (values.recurrence !== "one-time" && values.recurrence !== "weekly") {

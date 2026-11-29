@@ -13,6 +13,10 @@
     --roomies-action-hover: color-mix(in srgb, var(--roomies-action) 86%, var(--roomies-hover-mix));
     --roomies-ink-hover: color-mix(in srgb, var(--roomies-ink) 82%, var(--roomies-hover-mix));
     --roomies-focus: color-mix(in srgb, var(--roomies-ink) 31%, transparent);
+    --roomie-score-chore: #168277;
+    --roomie-score-shopping: #bf712c;
+    --roomie-score-reliability: #7358bd;
+    --roomie-score-track: color-mix(in srgb, var(--bs-body-color, var(--roomies-ink)) 14%, var(--roomies-surface));
 }
 
 :root[data-roomies-palette="blue"] {
@@ -52,6 +56,9 @@
     --roomies-action: var(--roomies-dark-ink);
     --roomies-action-text: #16191d;
     --roomies-hover-mix: #ffffff;
+    --roomie-score-chore: #60c6b2;
+    --roomie-score-shopping: #f1ab66;
+    --roomie-score-reliability: #b5a0f2;
 }
 
 body {
@@ -80,6 +87,14 @@ h1,
 
 .roomies-link:hover {
     color: var(--roomies-ink-hover);
+}
+
+.roomie-score-dot {
+    display: inline-block;
+    width: 0.7em;
+    height: 0.7em;
+    border-radius: 50%;
+    margin-inline-end: 0.25em;
 }
 
 .roomies-intro,

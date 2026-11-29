@@ -1,8 +1,11 @@
 <script>
   import { enhance } from "$app/forms";
+  import PageInfo from "#lib/PageInfo.svelte";
+  import { shoppingPointOptions } from "#lib/points.js";
 
   let { data, form } = $props();
-  let { households, householdId, status, items, error } = $derived(data);
+  let { households, householdId, status, items, buyers, error, buyerError } = $derived(data);
+  let buyerNames = $derived(new Map(buyers.map(({ id, name }) => [id, name])));
   let feedback = $derived(form?.householdId === householdId ? form : null);
   let actionQuery = $derived(`${shoppingQuery(householdId, status)}&`);
   let submitting = $state(false);
@@ -30,7 +33,10 @@
   }
 </script>
 
-<h1 class="mb-2">Shopping List</h1>
+<div class="d-flex align-items-center gap-2 mb-2">
+  <h1 class="mb-0">Shopping List</h1>
+  <PageInfo title="Shopping List" description="Add items your household needs and assign 1–5 Shopping Points. When an item is marked as bought, the buyer earns those points." />
+</div>
 <p class="lead mb-4">Keep track of shared groceries.</p>
 
 {#if data.environment === "DEMO" && households.length > 0}
@@ -75,6 +81,13 @@
             <label class="form-label" for="item-quantity">Quantity (optional)</label>
             <input class="form-control" id="item-quantity" name="quantity" value={feedback?.values?.quantity ?? ""} />
           </div>
+          <div class="col-sm-4">
+            <label class="form-label" for="item-points">Shopping Points</label>
+            <select class="form-select" id="item-points" name="points" required
+              value={shoppingPointOptions.includes(Number(feedback?.values?.points)) ? Number(feedback.values.points) : 1}>
+              {#each shoppingPointOptions as points (points)}<option value={points}>{points}</option>{/each}
+            </select>
+          </div>
           <div class="col-12">
             <label class="form-label" for="item-notes">Notes (optional)</label>
             <textarea class="form-control" id="item-notes" name="notes" rows="2" value={feedback?.values?.notes ?? ""}></textarea>
@@ -102,10 +115,11 @@
 {:else if items.length === 0}
   <p class="text-body-secondary mb-0">{status === "BOUGHT" ? "There are no bought items yet." : "There are no open items."}</p>
 {:else}
+  {#if buyerError}<p class="alert alert-warning" role="alert">{buyerError}</p>{/if}
   <ul class="list-group" aria-label="Shopping items">
     {#each items as item (item.id)}
       {@const bought = item.status === "BOUGHT"}
-      <li class="list-group-item d-flex justify-content-between align-items-start gap-3 py-3">
+      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-start gap-3 py-3">
         <div class="text-break">
           <strong class="d-block" class:text-decoration-line-through={bought}>{item.name}</strong>
           {#if item.quantity?.trim()}
@@ -114,12 +128,31 @@
           {#if item.notes?.trim()}
             <div class="small text-body-secondary">{item.notes}</div>
           {/if}
+          {#if item.points != null}
+            <div class="small text-body-secondary">
+              {item.points} {item.points === 1 ? "Shopping Point" : "Shopping Points"}{bought && item.boughtByMemberId && item.boughtAt && shoppingPointOptions.includes(item.points) ? " earned" : ""}
+            </div>
+          {/if}
+          {#if bought}
+            <div class="small text-body-secondary">
+              {item.boughtByMemberId ? (buyerNames.has(item.boughtByMemberId) ? `Bought by ${buyerNames.get(item.boughtByMemberId)}` : "Buyer unavailable") : "Buyer not recorded"}
+            </div>
+          {/if}
         </div>
         <div class="d-flex flex-wrap justify-content-end align-items-center gap-2">
           <span class="badge {bought ? 'text-bg-success' : 'text-bg-secondary'}">{item.status}</span>
           {#if item.status === "OPEN"}
-            <form method="post" action={`${actionQuery}/buyItem`} use:enhance={enhanceMutation}>
+            <form class="d-flex flex-wrap align-items-end gap-2" method="post" action={`${actionQuery}/buyItem`} use:enhance={enhanceMutation}>
               <input type="hidden" name="itemId" value={item.id} />
+              {#if data.environment === "DEMO"}
+                <div>
+                  <label class="form-label small mb-1" for={`buyer-${item.id}`}>Buyer</label>
+                  <select class="form-select form-select-sm" id={`buyer-${item.id}`} name="memberId" disabled={submitting}>
+                    <option value="">No buyer (no points)</option>
+                    {#each buyers as buyer (buyer.id)}<option value={buyer.id}>{buyer.name}</option>{/each}
+                  </select>
+                </div>
+              {/if}
               <button
                 class="btn btn-sm btn-outline-roomies"
                 type="submit"
