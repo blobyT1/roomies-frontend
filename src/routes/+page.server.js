@@ -1,6 +1,6 @@
 import { apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
-import { currentScoreMonth, loadRoomieScores } from "#lib/server/roomie-scores.js";
+import { currentScoreMonth, loadRoomieScores, previousScoreMonth } from "#lib/server/roomie-scores.js";
 
 const expenseDetailsUnavailable = "Ausgabendetails derzeit nicht verfügbar";
 
@@ -65,7 +65,7 @@ export async function load(event) {
   const result = {
     households: [], householdId: "", members: [], memberId: "", chores: [], shoppingItems: [], payments: [],
     householdError: "", choreError: "", memberError: "", shoppingError: "", paymentError: "",
-    roomieScore: null, scoreMonth: "", scoreError: "",
+    roomieScore: null, scoreMonth: "", scoreError: "", previousMonth: "", previousScore: null,
   };
   if (!locals.session) return { ...result, authMessage: authMessages.get(url.searchParams.get("auth")) };
   const api = createApiClient(event);
@@ -115,9 +115,13 @@ export async function load(event) {
   }
 
   result.memberId = requestedMemberId;
-  const [chores, payments] = await Promise.allSettled([
+  result.previousMonth = previousScoreMonth(result.scoreMonth);
+  const [chores, payments, previousScores] = await Promise.allSettled([
     loadAssignedChores(api, result.householdId, result.memberId),
     loadOpenPayments(api, result.memberId, householdMemberIds),
+    !result.scoreError && !result.roomieScore?.totalScore
+      ? loadRoomieScores(api, result.householdId, result.previousMonth)
+      : null,
   ]);
 
   if (chores.status === "fulfilled") result.chores = chores.value;
@@ -125,6 +129,9 @@ export async function load(event) {
 
   if (payments.status === "fulfilled") result.payments = payments.value;
   else result.paymentError = apiErrorMessage(payments.reason, "Deine offenen Zahlungen konnten nicht geladen werden.", "de");
+  if (previousScores.status === "fulfilled" && previousScores.value) {
+    result.previousScore = previousScores.value.find(({ memberId }) => memberId === result.memberId)?.totalScore ?? 0;
+  }
 
   return result;
 }

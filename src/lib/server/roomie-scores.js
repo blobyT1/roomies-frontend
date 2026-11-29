@@ -10,6 +10,11 @@ export function isScoreMonth(value) {
   return /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
+export function previousScoreMonth(month) {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return monthNumber === 1 ? `${year - 1}-12` : `${year}-${String(monthNumber - 1).padStart(2, "0")}`;
+}
+
 export async function loadRoomieScores(api, householdId, month) {
   const { data } = await api.get("/api/roomie-scores", { params: { householdId, month } });
   return data.filter((entry) => entry.householdId === householdId && entry.month === month);

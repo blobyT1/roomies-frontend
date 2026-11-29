@@ -1,6 +1,8 @@
 <script>
   import { navigating } from "$app/state";
+  import MonthlyGoal from "#lib/MonthlyGoal.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
+  import { monthlyGoalKey } from "#lib/monthly-goals.js";
   import { roomieScoreParts } from "#lib/roomie-score-parts.js";
   import { formatAmount } from "./finances/amounts.js";
 
@@ -12,10 +14,13 @@
   let selectedMember = $derived(data.membership ? { name: data.membership.memberName } : members.find(({ id }) => id === memberId));
   let loading = $derived(navigating.to?.route.id === "/");
   let actorParams = $derived(data.membership ? {} : { actingMemberId: memberId });
+  let goalMemberId = $derived(data.membership?.memberId ?? memberId);
   let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, ...actorParams, status: "MINE" })}`);
   let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
   let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, ...actorParams, filter: "my-debts" })}`);
-  let scoresHref = $derived(`/members?${new URLSearchParams({ householdId })}#roomie-leaderboard`);
+  let scoresHref = $derived(`/members?${new URLSearchParams({
+    householdId, ...(data.environment === "DEMO" && memberId ? { memberId } : {}),
+  })}#roomie-leaderboard`);
 
   function formatDeadline(deadline) {
     const [year, month, day] = deadline.split("-");
@@ -161,6 +166,14 @@
             <span class="badge roomies-tint roomies-accent-text">Rang {roomieScore.rank}</span>
           </div>
         </div>
+      {/if}
+      {#if goalMemberId}
+        {@const goalKey = monthlyGoalKey(data.environment, householdId, goalMemberId)}
+        {#key `${goalKey}:${scoreMonth}`}
+          <MonthlyGoal storageKey={goalKey} month={scoreMonth} score={scoreError ? null : (roomieScore?.totalScore ?? 0)}
+            previousMonth={data.previousMonth} previousScore={data.previousScore}
+            nextDeadline={chores[0]?.deadline ? formatDeadline(chores[0].deadline) : ""} />
+        {/key}
       {/if}
     </section>
     {#if memberError}

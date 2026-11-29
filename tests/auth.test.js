@@ -347,7 +347,7 @@ test("every page loads its API data with the current session's token", async () 
   const browser = await signedInBrowser();
   const demoStartCount = demoBackend.requests.length;
   const cases = [
-    ["/?householdId=household-1&memberId=member-1", /Shared groceries/, ["/api/members", "/api/chores", "/api/shopping-items", "/api/expense-shares", "/api/expenses/expense-1", "/api/roomie-scores"]],
+    ["/?householdId=household-1&memberId=member-1", /Shared groceries/, ["/api/members", "/api/chores", "/api/shopping-items", "/api/expense-shares", "/api/expenses/expense-1", "/api/roomie-scores", "/api/roomie-scores"]],
     ["/chores?householdId=household-1&status=OPEN", /Sweep the kitchen/, ["/api/members", "/api/chores", "/api/chore-rotations", "/api/chores/chore-2"]],
     ["/shopping?householdId=household-1", /Test milk/, ["/api/shopping-items"]],
     ["/finances?householdId=household-1", /Shared groceries/, ["/api/members", "/api/expenses", "/api/expenses", "/api/expense-shares"]],
@@ -999,6 +999,7 @@ test("dashboard uses the verified Real member, selected Demo member and current 
   const demoScore = extractSection(await (await demo.request(dashboard)).text(), "roomie-score");
   assert.match(demoScore, />9<\/strong>/);
   assert.match(demoScore, /Rang 2/);
+  assert.match(demoScore, /members\?householdId=household-1&amp;memberId=member-2#roomie-leaderboard/);
   assert.doesNotMatch(demoScore, />25<\/strong>/);
   assert.equal(demoBackend.requests.findLast(({ path }) => path === scorePath).authorization, `Bearer ${secondApiToken}`);
   for (const path of [`/?${householdQuery}`, `/?${householdQuery}&memberId=foreign`]) {
@@ -1036,12 +1037,16 @@ test("leaderboard honors tied winners, keeps historical members and scopes each 
   const dashboard = extractSection(await (await browser.request("/")).text(), "roomie-score");
   assert.match(dashboard, />0<\/strong>/);
   assert.doesNotMatch(dashboard, /score-donut-filled/);
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === scorePath).params, {
+    householdId: "household-1", month: "2026-11",
+  });
 
   const history = extractSection(await (await browser.request(`${path}&month=${previous}`)).text(), "roomie-leaderboard");
   assert.match(history, /type="month"[^>]*value="2026-10"/);
   assert.match(history, /name="householdId" value="household-1"/);
   assert.match(history, /Former Roomie/);
-  assert.match(history, /<td>3<\/td>\s*<th scope="row">\s*Second Member/);
+  assert.match(history, /<td>3<\/td>\s*<th scope="row"[^>]*>\s*Second Member/);
+  assert.match(history, /<tr class="[^"]*\bown-score\b[^"]*">\s*<td>1<\/td>\s*<th scope="row"[^>]*>\s*Test Member/);
   assert.equal(history.match(/Monthly Winner/g)?.length, 2);
   const bars = [...history.matchAll(/<div class="score-bar[^>]*>([\s\S]*?)<\/div>/g)];
   assert.deepEqual(bars.map(([, bar]) => [...bar.matchAll(/width:\s*(\d+)%/g)].map(([, width]) => Number(width))),
