@@ -1,5 +1,6 @@
 <script>
   import { enhance } from "$app/forms";
+  import JoinCode from "#lib/JoinCode.svelte";
 
   let { data, form } = $props();
   let { households, householdId, error } = $derived(data);
@@ -12,7 +13,7 @@
     return `?${new URLSearchParams({ householdId: id })}`;
   }
 
-  function enhanceHouseholdForm({ cancel }) {
+  function enhanceHouseholdForm({ cancel, action }) {
     if (submitting) {
       cancel();
       return;
@@ -21,7 +22,7 @@
     submitting = true;
     return async ({ update }) => {
       try {
-        await update({ navigate: false });
+        await update({ navigate: false, refreshAll: !action.searchParams.has("/rotateJoinCode") });
       } finally {
         submitting = false;
       }
@@ -30,7 +31,7 @@
 </script>
 
 <h1 class="mb-2">Household</h1>
-<p class="lead mb-4">View and create households.</p>
+<p class="lead mb-4">{data.membership ? "View your household and membership." : "View and create households."}</p>
 
 {#if feedback?.success}
   <div class="alert alert-success" role="status">
@@ -44,6 +45,7 @@
 {/if}
 
 <div class="row g-4">
+  {#if !data.membership}
   <section class="col-lg-6" aria-labelledby="households-heading">
     <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
       <h2 class="h5 mb-0" id="households-heading">Households</h2>
@@ -67,8 +69,10 @@
       </ul>
     {/if}
   </section>
+  {/if}
 
-  <div class="col-lg-6">
+  <div class={data.membership ? "col-lg-8" : "col-lg-6"}>
+    {#if data.membership && error}<p class="alert alert-warning" role="alert">{error}</p>{/if}
     {#if selected}
       <section class="card card-body mb-4" aria-labelledby="household-details">
         <h2 class="h5 mb-3" id="household-details">Household details</h2>
@@ -79,6 +83,10 @@
           <dd class="col-sm-8 text-break">{selected.address}</dd>
           <dt class="col-sm-4">Place</dt>
           <dd class="col-sm-8 text-break">{selected.place}</dd>
+          {#if data.membership}
+            <dt class="col-sm-4">Your role</dt>
+            <dd class="col-sm-8"><span class="badge roomies-tint roomies-accent-text">{data.membership.role}</span></dd>
+          {/if}
         </dl>
         <a class="btn btn-outline-roomies align-self-start" href={`/members${householdQuery(selected.id)}`}>View members</a>
       </section>
@@ -88,6 +96,21 @@
       <p class="text-body-secondary">Select a household to view its details.</p>
     {/if}
 
+    {#if data.membership}
+      {#if data.membership.role === "ADMIN"}
+        <section class="card card-body mb-4" aria-labelledby="invite-members">
+          <h2 class="h5" id="invite-members">Invite members</h2>
+          <p>Generate a new Join Code to share. Generating a new code invalidates the previous code.</p>
+          {#if feedback?.joinCode}
+            {#key feedback.joinCode.code}<JoinCode joinCode={feedback.joinCode} />{/key}
+          {/if}
+          <form method="post" action={`${householdQuery(householdId)}&/rotateJoinCode`} use:enhance={enhanceHouseholdForm}>
+            <button type="submit" class="btn btn-outline-roomies" disabled={submitting}>Regenerate Join Code</button>
+          </form>
+        </section>
+      {/if}
+      <a class="btn btn-roomies" href="/onboarding">Create or join another household</a>
+    {:else}
     <form class="card card-body" method="post" {action} use:enhance={enhanceHouseholdForm}>
       <h2 class="h5 mb-3" id="add-household">Add a household</h2>
       <div class="mb-3">
@@ -106,5 +129,6 @@
         {submitting ? "Adding household…" : "Add household"}
       </button>
     </form>
+    {/if}
   </div>
 </div>

@@ -7,11 +7,12 @@
     households, householdId, members, memberId, chores, shoppingItems, payments,
     householdError, choreError, memberError, shoppingError, paymentError,
   } = $derived(data);
-  let selectedMember = $derived(members.find(({ id }) => id === memberId));
+  let selectedMember = $derived(data.membership ? { name: data.membership.memberName } : members.find(({ id }) => id === memberId));
   let loading = $derived(navigating.to?.route.id === "/");
-  let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, actingMemberId: memberId, status: "MINE" })}`);
+  let actorParams = $derived(data.membership ? {} : { actingMemberId: memberId });
+  let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, ...actorParams, status: "MINE" })}`);
   let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
-  let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, actingMemberId: memberId, filter: "my-debts" })}`);
+  let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, ...actorParams, filter: "my-debts" })}`);
 
   function formatDeadline(deadline) {
     const [year, month, day] = deadline.split("-");
@@ -26,13 +27,57 @@
   </div>
 {/snippet}
 
+{#if !data.user}
+  <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
+    <h1 class="display-5 fw-semibold">Welcome to Roomies!</h1>
+    <p class="lead mb-0">Choose how you want to continue.</p>
+  </header>
+  {#if data.authMessage}
+    <p class="alert alert-warning" role="alert">{data.authMessage}</p>
+  {:else if data.needsReauthentication}
+    <p class="alert alert-warning" role="alert">Deine Sitzung ist abgelaufen oder ungültig. Bitte melde dich erneut an.</p>
+  {/if}
+  <div class="row row-cols-1 row-cols-md-2 g-4">
+    <div class="col">
+      <section class="card h-100" aria-labelledby="real-entry">
+        <div class="card-body d-flex flex-column align-items-start p-4 p-lg-5">
+          <span class="roomies-tint roomies-accent-text d-inline-flex rounded-3 p-3 mb-3" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m3 10 9-7 9 7M5 9v11h14V9M10 20v-6h4v6" />
+            </svg>
+          </span>
+          <h2 class="h3 mb-2" id="real-entry">Roomies</h2>
+          <p class="text-body-secondary mb-4">For real shared flats</p>
+          <div class="d-flex flex-wrap gap-2 mt-auto">
+            <a class="btn btn-roomies" href="/login" data-sveltekit-reload data-sveltekit-preload-data="off">Login</a>
+            <a class="btn btn-outline-roomies" href="/signup" data-sveltekit-reload data-sveltekit-preload-data="off">Sign Up</a>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="col">
+      <section class="card h-100" aria-labelledby="demo-entry">
+        <div class="card-body d-flex flex-column align-items-start p-4 p-lg-5">
+          <span class="roomies-tint roomies-accent-text d-inline-flex rounded-3 p-3 mb-3" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 3h6m-5 0v7l-5.5 8.3A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.7L14 10V3M8 15h8" />
+            </svg>
+          </span>
+          <h2 class="h3 mb-2" id="demo-entry">Roomies Demo</h2>
+          <p class="text-body-secondary mb-4">For development and testing</p>
+          <a class="btn btn-outline-roomies mt-auto" href="/demo/unlock">Test Login</a>
+        </div>
+      </section>
+    </div>
+  </div>
+{:else}
 <header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
   <h1 class="display-5 fw-semibold text-break mb-0">
     {selectedMember && !loading ? `Hallo, ${selectedMember.name}` : "Roomies Dashboard"}
   </h1>
 </header>
 
-{#if households.length > 0}
+{#if data.environment === "DEMO" && households.length > 0}
   <div class="row g-3 mb-4">
     <form class="col-sm-6 col-lg-4" method="get">
       <label class="form-label fw-semibold" for="household">Haushalt</label>
@@ -148,8 +193,8 @@
                   <div class="text-body-secondary">
                     {#if payment.deadline}
                       Fällig am <time datetime={payment.deadline}>{formatDeadline(payment.deadline)}</time>
-                    {:else if payment.expenseUnavailable}
-                      Ausgabendetails derzeit nicht verfügbar
+                    {:else if payment.expenseError}
+                      {payment.expenseError}
                     {:else}
                       Keine Frist hinterlegt
                     {/if}
@@ -163,3 +208,4 @@
     </div>
   {/if}
 </div>
+{/if}

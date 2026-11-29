@@ -1,6 +1,5 @@
 <script>
   import { enhance } from "$app/forms";
-  import { page } from "$app/state";
   import CreateChoreForm from "./CreateChoreForm.svelte";
   import { weekdays } from "./weekdays.js";
 
@@ -10,7 +9,8 @@
     householdError, choresError, rotationsError, membersError,
   } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
-  let feedback = $derived(form?.householdId === page.url.searchParams.get("householdId") ? form : null);
+  let eligibleMembers = $derived(data.membership ? members.filter(({ active }) => active) : members);
+  let feedback = $derived(form?.householdId === householdId ? form : null);
   let actionQuery = $derived(`${viewQuery(householdId, filter, actingMemberId)}&`);
   let submitting = $state(false);
 
@@ -30,7 +30,7 @@
   function viewQuery(householdId, status, actingMemberId) {
     const params = new URLSearchParams({ householdId });
     if (status) params.set("status", status);
-    if (actingMemberId) params.set("actingMemberId", actingMemberId);
+    if (!data.membership && actingMemberId) params.set("actingMemberId", actingMemberId);
     return `?${params}`;
   }
 
@@ -54,7 +54,7 @@
 <h1 class="mb-2">Chores</h1>
 <p class="lead mb-4">Manage household tasks.</p>
 
-{#if households.length > 0}
+{#if data.environment === "DEMO" && households.length > 0}
   <div class="row g-3 mb-4">
     <form class="col-sm-6 col-lg-4" method="get">
       {#if filter}<input type="hidden" name="status" value={filter} />{/if}
@@ -113,7 +113,7 @@
   {#key householdId}
     <details class="card mb-4" open={Boolean(feedback?.values)}>
       <summary class="fw-semibold roomies-accent-text p-3">Add a chore</summary>
-      <CreateChoreForm {members} values={feedback?.values} action={`${actionQuery}/createChore`} {submitting} {enhanceMutation} />
+      <CreateChoreForm members={eligibleMembers} values={feedback?.values} action={`${actionQuery}/createChore`} {submitting} {enhanceMutation} />
     </details>
   {/key}
 
@@ -164,7 +164,7 @@
                     {/if}
                     <span class="badge {statusColors[rotation.currentChore.status] ?? 'text-bg-secondary'}">{rotation.currentChore.status}</span>
                   {:else if rotation.currentChoreId}
-                    Current occurrence details are unavailable.
+                    {rotation.currentChoreError ?? "Current occurrence details are unavailable."}
                   {:else}
                     No current assignment.
                   {/if}
@@ -217,19 +217,19 @@
           </div>
           {#if chore.notes?.trim()}<p class="text-break mb-0 mt-2">{chore.notes}</p>{/if}
 
-          {#if chore.status === "OPEN"}
+          {#if chore.status === "OPEN" && (!data.membership || !chore.rotationId)}
             <form class="d-flex flex-wrap align-items-center gap-2 mt-3" method="post"
               action={`${actionQuery}/assignChore`} use:enhance={enhanceMutation}>
               <input type="hidden" name="choreId" value={chore.id} />
               <label class="visually-hidden" for={`assignee-${chore.id}`}>Member for {chore.title}</label>
               <select class="form-select form-select-sm w-auto mw-100" id={`assignee-${chore.id}`} name="memberId"
-                required disabled={members.length === 0}>
-                <option value="">{members.length ? "Select a member" : "No members available"}</option>
-                {#each members as member (member.id)}
+                required disabled={eligibleMembers.length === 0}>
+                <option value="">{eligibleMembers.length ? "Select a member" : "No members available"}</option>
+                {#each eligibleMembers as member (member.id)}
                   <option value={member.id}>{member.name}</option>
                 {/each}
               </select>
-              <button class="btn btn-sm btn-outline-roomies" type="submit" disabled={submitting || members.length === 0}
+              <button class="btn btn-sm btn-outline-roomies" type="submit" disabled={submitting || eligibleMembers.length === 0}
                 aria-label={`Assign ${chore.title}`}>Assign</button>
             </form>
           {:else if chore.status === "ASSIGNED" && actingMemberId && actingMemberId === chore.assignedMemberId}

@@ -1,11 +1,7 @@
-import axios from "axios";
 import { fail } from "@sveltejs/kit";
-import { API_BASE_URL } from "$app/env/private";
+import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 
-const api = axios.create({
-  baseURL: API_BASE_URL.replace(/\/+$/, ""),
-  timeout: 10_000,
-});
 const householdUnavailable = "This household is unavailable. Select another household.";
 
 function readText(formData, name) {
@@ -13,15 +9,20 @@ function readText(formData, name) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export async function load({ url }) {
-  const requestedHouseholdId = url.searchParams.get("householdId");
+async function loadMembers(api, householdId) {
+  const { data } = await api.get("/api/members", { params: { householdId } });
+  return data.filter((member) => member.householdId === householdId);
+}
+
+export async function load(event) {
+  const api = createApiClient(event);
+  const requestedHouseholdId = selectedHouseholdId(event);
   const result = { households: [], householdId: "", members: [], error: "" };
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { ...result, error: "Could not load households. Please try again." };
+    result.households = await loadHouseholds(api, event.locals.householdContext);
+  } catch (error) {
+    return { ...result, error: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) return result;
@@ -31,19 +32,23 @@ export async function load({ url }) {
 
   result.householdId = requestedHouseholdId;
   try {
-    const { data } = await api.get("/api/members", { params: { householdId: result.householdId } });
-    result.members = data.filter((member) => member.householdId === result.householdId)
-      .map(({ id, name, email, role }) => ({ id, name, email, role }));
-  } catch {
-    result.error = "Could not load members for this household. Please try again.";
+    result.members = (await loadMembers(api, result.householdId))
+      .map(({ id, name, email, role, status }) => ({ id, name, email, role, status: status ?? "ACTIVE" }));
+  } catch (error) {
+    result.error = apiErrorMessage(error, "Could not load members for this household. Please try again.");
   }
 
   return result;
 }
 
 export const actions = {
-  createMember: async ({ request, url }) => {
+  createMember: async (event) => {
+    const { request, url } = event;
     const householdId = url.searchParams.get("householdId");
+    if (event.locals.session.environment !== "DEMO") {
+      return fail(403, { householdId, error: "Invite members through your household Join Code in Roomies." });
+    }
+    const api = createApiClient(event);
     const formData = await request.formData();
     const values = { name: readText(formData, "name"), email: readText(formData, "email") };
     const context = { householdId, values };
@@ -58,10 +63,37 @@ export const actions = {
       await api.post("/api/members", { ...values, householdId });
       return { householdId, success: "Member added." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) return fail(400, { ...context, error: "Check the member’s name and email address." });
       if (status === 404) return fail(404, { ...context, error: householdUnavailable });
-      return fail(502, { ...context, error: "Could not add the member. Refresh the list before trying again." });
+      return apiActionFailure(error, context, "Could not add the member. Refresh the list before trying again.");
+    }
+  },
+  deactivateMember: async (event) => {
+    const householdId = selectedHouseholdId(event);
+    const membership = event.locals.householdContext?.membership;
+    if (membership?.role !== "ADMIN") {
+      return fail(403, { householdId, error: "Only a household admin can deactivate members." });
+    }
+    const id = readText(await event.request.formData(), "memberId");
+    const unavailable = "This member is no longer available in the selected household.";
+    const inactive = "This member is already inactive. Refresh the list to see their current status.";
+    if (!id) return fail(400, { householdId, error: "Select the member to deactivate." });
+    if (id === membership.memberId) return fail(403, { householdId, error: "You cannot deactivate your own membership." });
+
+    const api = createApiClient(event);
+    try {
+      const member = (await loadMembers(api, householdId)).find((member) => member.id === id);
+      if (!member) return fail(404, { householdId, error: unavailable });
+      if (member.role !== "MEMBER") return fail(403, { householdId, error: "Admin memberships cannot be deactivated here." });
+      if (!isActiveMember(member)) return fail(409, { householdId, error: inactive });
+      await api.put(`/api/members/${encodeURIComponent(id)}/deactivate`);
+      return { householdId, success: "Member deactivated." };
+    } catch (error) {
+      const status = apiStatus(error);
+      if (status === 404) return fail(404, { householdId, error: unavailable });
+      if (status === 409) return fail(409, { householdId, error: inactive });
+      return apiActionFailure(error, { householdId }, "Could not deactivate the member. Please try again.");
     }
   },
 };

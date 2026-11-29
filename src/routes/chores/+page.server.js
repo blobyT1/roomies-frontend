@@ -1,31 +1,27 @@
-import axios from "axios";
 import { fail } from "@sveltejs/kit";
-import { API_BASE_URL } from "$app/env/private";
+import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 import { weekdays } from "./weekdays.js";
 
-const api = axios.create({
-  baseURL: API_BASE_URL.replace(/\/+$/, ""),
-  timeout: 10_000,
-});
 const statuses = ["OPEN", "ASSIGNED", "DONE"];
 
-async function loadMembers(householdId) {
+async function loadMembers(api, householdId) {
   const { data } = await api.get("/api/members", { params: { householdId } });
   return data.filter((member) => member.householdId === householdId)
-    .map(({ id, name }) => ({ id, name }));
+    .map((member) => ({ id: member.id, name: member.name, active: isActiveMember(member) }));
 }
 
-async function loadChores(householdId, status) {
+async function loadChores(api, householdId, status) {
   const { data } = await api.get("/api/chores", { params: { householdId, status } });
   return data.filter((chore) => chore.householdId === householdId && (!status || chore.status === status));
 }
 
-async function loadRotations(householdId) {
+async function loadRotations(api, householdId) {
   const { data } = await api.get("/api/chore-rotations", { params: { householdId } });
   return data.filter((rotation) => rotation.householdId === householdId);
 }
 
-function getNextMemberId(rotation) {
+function getNextMemberId(rotation, eligibleIds) {
   const { orderedMemberIds, nextMemberIndex, currentChoreId } = rotation;
   if (!Number.isInteger(nextMemberIndex) || nextMemberIndex < 0 || nextMemberIndex >= orderedMemberIds.length) {
     return null;
@@ -33,25 +29,28 @@ function getNextMemberId(rotation) {
 
   // A reserved occurrence still uses nextMemberIndex until the backend advances the plan.
   const offset = currentChoreId ? 1 : 0;
-  return orderedMemberIds[(nextMemberIndex + offset) % orderedMemberIds.length];
+  const start = (nextMemberIndex + offset) % orderedMemberIds.length;
+  if (!eligibleIds) return orderedMemberIds[start];
+  return [...orderedMemberIds.slice(start), ...orderedMemberIds.slice(0, start)].find((id) => eligibleIds.has(id)) ?? null;
 }
 
-async function loadCurrentChore(rotation, choresById) {
+async function loadCurrentChore(api, rotation, choresById) {
   const { currentChoreId, householdId, id: rotationId } = rotation;
-  if (!currentChoreId) return null;
+  if (!currentChoreId) return {};
 
   try {
     const chore = choresById.get(currentChoreId)
       ?? (await api.get(`/api/chores/${encodeURIComponent(currentChoreId)}`)).data;
     if (chore.id === currentChoreId && chore.householdId === householdId && chore.rotationId === rotationId) {
       const { title, assignedMemberId, status } = chore;
-      return { title, assignedMemberId, status };
+      return { currentChore: { title, assignedMemberId, status } };
     }
-  } catch {
+  } catch (error) {
     // A rotation can reserve an occurrence before that occurrence is available.
+    return { currentChoreError: apiErrorMessage(error) };
   }
 
-  return null;
+  return {};
 }
 
 function readText(formData, name) {
@@ -59,22 +58,24 @@ function readText(formData, name) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export async function load({ url }) {
-  const requestedHouseholdId = url.searchParams.get("householdId");
+export async function load(event) {
+  const { url, locals } = event;
+  const api = createApiClient(event);
+  const requestedHouseholdId = selectedHouseholdId(event);
+  const context = locals.householdContext;
   const requestedStatus = url.searchParams.get("status");
   const requestedActingMemberId = url.searchParams.get("actingMemberId");
   const filter = requestedStatus === "MINE" || statuses.includes(requestedStatus) ? requestedStatus : "";
   const status = filter === "MINE" ? "ASSIGNED" : filter || undefined;
   const result = {
-    households: [], householdId: "", filter, chores: [], rotations: [], members: [], actingMemberId: "",
+    households: [], householdId: "", filter, chores: [], rotations: [], members: [], actingMemberId: context?.membership.memberId ?? "",
     householdError: "", choresError: "", rotationsError: "", membersError: "",
   };
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { ...result, householdError: "Could not load households. Please try again." };
+    result.households = await loadHouseholds(api, context);
+  } catch (error) {
+    return { ...result, householdError: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) return result;
@@ -84,18 +85,18 @@ export async function load({ url }) {
 
   result.householdId = requestedHouseholdId;
   const [chores, members, rotations] = await Promise.allSettled([
-    loadChores(result.householdId, status),
-    loadMembers(result.householdId),
-    loadRotations(result.householdId),
+    loadChores(api, result.householdId, status),
+    loadMembers(api, result.householdId),
+    loadRotations(api, result.householdId),
   ]);
 
   if (members.status === "fulfilled") {
     result.members = members.value;
-    if (result.members.some(({ id }) => id === requestedActingMemberId)) {
+    if (!context && result.members.some(({ id }) => id === requestedActingMemberId)) {
       result.actingMemberId = requestedActingMemberId;
     }
   } else {
-    result.membersError = "Could not load household members. Please try again.";
+    result.membersError = apiErrorMessage(members.reason, "Could not load household members. Please try again.");
   }
 
   if (chores.status === "fulfilled") {
@@ -103,33 +104,38 @@ export async function load({ url }) {
       ? chores.value.filter((chore) => result.actingMemberId && chore.assignedMemberId === result.actingMemberId)
       : chores.value;
   } else {
-    result.choresError = "Could not load chores for this household. Please try again.";
+    result.choresError = apiErrorMessage(chores.reason, "Could not load chores for this household. Please try again.");
   }
 
   if (rotations.status === "fulfilled") {
     const householdChores = chores.status === "fulfilled" ? chores.value : [];
     const choresById = new Map(householdChores.map((chore) => [chore.id, chore]));
+    const eligibleIds = context && members.status === "fulfilled"
+      ? new Set(members.value.filter(({ active }) => active).map(({ id }) => id)) : null;
     result.rotations = await Promise.all(rotations.value.map(async (rotation) => {
       const { id, title, weekday, points, orderedMemberIds, nextDueDate, currentChoreId, active } = rotation;
       return {
         id, title, weekday, points, orderedMemberIds, nextDueDate, currentChoreId, active,
-        nextMemberId: getNextMemberId(rotation),
-        currentChore: await loadCurrentChore(rotation, choresById),
+        nextMemberId: getNextMemberId(rotation, eligibleIds),
+        ...await loadCurrentChore(api, rotation, choresById),
       };
     }));
   } else {
-    result.rotationsError = "Could not load recurring chores for this household. Please try again.";
+    result.rotationsError = apiErrorMessage(rotations.reason, "Could not load recurring chores for this household. Please try again.");
   }
 
   return result;
 }
 
-async function changeChore({ request, url }, operation) {
-  const householdId = url.searchParams.get("householdId");
+async function changeChore(event, operation) {
+  const { request, url, locals } = event;
+  const api = createApiClient(event);
+  const householdId = selectedHouseholdId(event);
+  const membership = locals.householdContext?.membership;
   const formData = await request.formData();
   const choreId = readText(formData, "choreId");
   const assigning = operation === "assign";
-  const memberId = assigning ? readText(formData, "memberId") : url.searchParams.get("actingMemberId");
+  const memberId = assigning ? readText(formData, "memberId") : membership?.memberId ?? url.searchParams.get("actingMemberId");
 
   if (!householdId?.trim() || !choreId || !memberId?.trim()) {
     return fail(400, { householdId, error: "Select a household, a chore and a member." });
@@ -137,9 +143,17 @@ async function changeChore({ request, url }, operation) {
 
   const unavailable = "The chore or member is unavailable in the selected household.";
   try {
-    const [chores, members] = await Promise.all([loadChores(householdId), loadMembers(householdId)]);
-    if (!chores.some(({ id }) => id === choreId) || !members.some(({ id }) => id === memberId)) {
+    const [chores, members] = await Promise.all([loadChores(api, householdId), loadMembers(api, householdId)]);
+    const chore = chores.find(({ id }) => id === choreId);
+    const target = members.find(({ id }) => id === memberId);
+    if (!chore || !target) {
       return fail(404, { householdId, error: unavailable });
+    }
+    if (membership && assigning && (!target.active || chore.rotationId)) {
+      return fail(400, { householdId, error: "Choose an active member for a one-time chore. Recurring chores are assigned by their rotation." });
+    }
+    if (membership && !assigning && chore.assignedMemberId !== membership.memberId) {
+      return fail(403, { householdId, error: "You can only complete a chore assigned to you." });
     }
 
     await api.put(`/api/chores/${encodeURIComponent(choreId)}/${operation}`, undefined, {
@@ -147,19 +161,21 @@ async function changeChore({ request, url }, operation) {
     });
     return { householdId, success: assigning ? "Chore assigned." : "Chore completed." };
   } catch (error) {
-    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+    const status = apiStatus(error);
     if (status === 400) {
       const message = assigning ? "Only open chores can be assigned." : "Only the assigned member can complete an assigned chore.";
       return fail(400, { householdId, error: `${message} Refresh the list to see its current status.` });
     }
     if (status === 404) return fail(404, { householdId, error: unavailable });
-    return fail(502, { householdId, error: `Could not ${operation} the chore. Refresh the list before trying again.` });
+    return apiActionFailure(error, { householdId }, `Could not ${operation} the chore. Refresh the list before trying again.`);
   }
 }
 
 export const actions = {
-  createChore: async ({ request, url }) => {
-    const householdId = url.searchParams.get("householdId");
+  createChore: async (event) => {
+    const { request, locals } = event;
+    const api = createApiClient(event);
+    const householdId = selectedHouseholdId(event);
     const formData = await request.formData();
     const values = {
       title: readText(formData, "title"),
@@ -203,10 +219,10 @@ export const actions = {
     const chore = { title: values.title, points, notes: values.notes || undefined, householdId };
     try {
       if (weekly) {
-        const members = await loadMembers(householdId);
-        const householdMemberIds = new Set(members.map(({ id }) => id));
+        const members = await loadMembers(api, householdId);
+        const householdMemberIds = new Set(members.filter(({ active }) => !locals.householdContext || active).map(({ id }) => id));
         if (!values.memberIds.every((id) => householdMemberIds.has(id))) {
-          return fail(400, { ...context, error: "Select members from the current household." });
+          return fail(400, { ...context, error: locals.householdContext ? "Select active members from the current household." : "Select members from the current household." });
         }
         await api.post("/api/chore-rotations", { ...chore, weekday: values.weekday, memberIds: values.memberIds });
         return { householdId, success: "Weekly rotation added." };
@@ -215,7 +231,7 @@ export const actions = {
       await api.post("/api/chores", { ...chore, deadline: values.deadline });
       return { householdId, success: "Chore added." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) {
         return fail(400, { ...context, error: weekly ? "Check the rotation details and try again." : "Check the chore details and try again." });
       }
@@ -224,7 +240,7 @@ export const actions = {
         return fail(404, { ...context, error: message });
       }
       const target = weekly ? "weekly rotation" : "chore";
-      return fail(502, { ...context, error: `Could not add the ${target}. Refresh the list before trying again.` });
+      return apiActionFailure(error, context, `Could not add the ${target}. Refresh the list before trying again.`);
     }
   },
   assignChore: (event) => changeChore(event, "assign"),

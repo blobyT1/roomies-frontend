@@ -4,7 +4,7 @@
   import favicon from "#lib/assets/favicon.svg";
   import "./styles.css";
 
-  let { children } = $props();
+  let { data, children } = $props();
   let mode = $state("light");
   let palette = $state("green");
 
@@ -36,6 +36,10 @@
     { label: "Members", href: "/members" },
     { label: "Household", href: "/household" },
   ];
+
+  function householdHref(href, id = data.membership?.householdId) {
+    return id ? `${href}?${new URLSearchParams({ householdId: id })}` : href;
+  }
 </script>
 
 <svelte:head>
@@ -43,9 +47,9 @@
   <link rel="icon" href={favicon} />
 </svelte:head>
 
-<nav class="navbar navbar-expand-lg border-bottom roomies-navbar" aria-label="Main navigation">
+<nav class="navbar navbar-expand-xl border-bottom roomies-navbar" aria-label="Main navigation">
   <div class="container">
-    <a class="navbar-brand fw-bold me-lg-4" href="/">roomies.</a>
+    <a class="navbar-brand fw-bold me-lg-4" href={householdHref("/")}>roomies.</a>
     <button
       class="navbar-toggler"
       type="button"
@@ -57,21 +61,39 @@
     >
       <span class="navbar-toggler-icon"></span>
     </button>
-    <div class="collapse navbar-collapse" id="navbarNav">
-      <ul class="navbar-nav gap-lg-1 pt-2 pt-lg-0">
-        {#each navigation as { label, href } (href)}
-          {@const active = page.route.id === href}
-          <li class="nav-item">
-            <a
-              class="nav-link rounded-2 px-3"
-              class:active
-              aria-current={active ? "page" : undefined}
-              {href}
-            >{label}</a>
-          </li>
-        {/each}
-      </ul>
-      <div class="d-flex flex-wrap gap-2 ms-lg-auto flex-shrink-0 pt-2 pb-2 py-lg-0" role="group" aria-label="Theme settings">
+    <div class="collapse navbar-collapse flex-xl-wrap gap-xl-2" id="navbarNav">
+      {#if data.user && (data.environment === "DEMO" || data.membership)}
+        <ul class="navbar-nav gap-xl-1 pt-2 pt-xl-0">
+          {#each navigation as { label, href } (href)}
+            {@const active = page.route.id === href}
+            <li class="nav-item">
+              <a
+                class="nav-link rounded-2 px-3"
+                class:active
+                aria-current={active ? "page" : undefined}
+                href={householdHref(href)}
+              >{label}</a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if data.membership}
+        {#if data.memberships.length > 1}
+          <form method="get" action={page.url.pathname} class="d-flex flex-wrap align-items-center gap-2 py-2 py-xl-0">
+            <label class="visually-hidden" for="active-household">Active household</label>
+            <select class="form-select form-select-sm w-auto" id="active-household" name="householdId"
+              value={data.membership.householdId} onchange={(event) => event.currentTarget.form.requestSubmit()}>
+              {#each data.memberships as { householdId, householdName } (householdId)}
+                <option value={householdId}>{householdName}</option>
+              {/each}
+            </select>
+            <noscript><button class="btn btn-sm btn-outline-roomies" type="submit">Switch household</button></noscript>
+          </form>
+        {:else}
+          <span class="small fw-semibold text-break">{data.membership.householdName}</span>
+        {/if}
+      {/if}
+      <div class="d-flex flex-wrap gap-2 ms-xl-auto flex-shrink-0 pt-2 pb-2 py-xl-0" role="group" aria-label="Theme settings">
         <label class="visually-hidden" for="roomies-theme-mode">Appearance</label>
         <select id="roomies-theme-mode" class="form-select form-select-sm w-auto" value={mode}
           onchange={(event) => { mode = event.currentTarget.value; applyTheme(); }}>
@@ -87,6 +109,18 @@
           {/each}
         </select>
       </div>
+      {#if data.user}
+        <div class="d-flex align-items-center flex-wrap gap-2 pb-2 pb-xl-0">
+          <span class="badge roomies-tint roomies-accent-text">
+            <span class="visually-hidden">Active environment: </span>
+            {data.environment === "DEMO" ? "Roomies Demo" : "Roomies"}
+          </span>
+          <span class="small text-break" style="max-width: 12rem">{data.user.name}</span>
+          <form method="post" action="/logout">
+            <button type="submit" class="btn btn-sm btn-outline-roomies">Logout</button>
+          </form>
+        </div>
+      {/if}
     </div>
   </div>
 </nav>

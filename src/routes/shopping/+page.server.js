@@ -1,15 +1,10 @@
-import axios from "axios";
 import { fail } from "@sveltejs/kit";
-import { API_BASE_URL } from "$app/env/private";
+import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 
-const requestTimeout = 10_000;
-const apiBaseUrl = API_BASE_URL.replace(/\/+$/, "");
-const shoppingItemsUrl = `${apiBaseUrl}/api/shopping-items`;
-
-async function loadShoppingItems(householdId, status) {
-  const { data } = await axios.get(shoppingItemsUrl, {
+async function loadShoppingItems(api, householdId, status) {
+  const { data } = await api.get("/api/shopping-items", {
     params: { householdId, status },
-    timeout: requestTimeout,
   });
   return data.filter((item) => item.householdId === householdId && (!status || item.status === status));
 }
@@ -19,18 +14,17 @@ function readText(formData, name) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-export async function load({ url }) {
-  const requestedHouseholdId = url.searchParams.get("householdId");
+export async function load(event) {
+  const { url } = event;
+  const api = createApiClient(event);
+  const requestedHouseholdId = selectedHouseholdId(event);
   const status = url.searchParams.get("status") === "BOUGHT" ? "BOUGHT" : "OPEN";
   const result = { households: [], householdId: "", status, items: [], error: "" };
 
   try {
-    const { data } = await axios.get(`${apiBaseUrl}/api/households`, {
-      timeout: requestTimeout,
-    });
-    result.households = data.map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { ...result, error: "Could not load households. Please try again." };
+    result.households = await loadHouseholds(api, event.locals.householdContext);
+  } catch (error) {
+    return { ...result, error: apiErrorMessage(error, "Could not load households. Please try again.") };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) {
@@ -44,17 +38,19 @@ export async function load({ url }) {
   result.householdId = requestedHouseholdId;
 
   try {
-    result.items = await loadShoppingItems(result.householdId, status);
-  } catch {
-    result.error = "Could not load shopping items for this household. Please try again.";
+    result.items = await loadShoppingItems(api, result.householdId, status);
+  } catch (error) {
+    result.error = apiErrorMessage(error, "Could not load shopping items for this household. Please try again.");
   }
 
   return result;
 }
 
 export const actions = {
-  createItem: async ({ request, url }) => {
-    const householdId = url.searchParams.get("householdId");
+  createItem: async (event) => {
+    const { request } = event;
+    const api = createApiClient(event);
+    const householdId = selectedHouseholdId(event);
     const formData = await request.formData();
     const values = {
       name: readText(formData, "name"),
@@ -70,27 +66,29 @@ export const actions = {
     }
 
     try {
-      await axios.post(shoppingItemsUrl, {
+      await api.post("/api/shopping-items", {
         name: values.name,
         quantity: values.quantity || undefined,
         notes: values.notes || undefined,
         householdId,
-      }, { timeout: requestTimeout });
+      });
       return { householdId, success: "Item added to the shopping list." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) {
         return fail(400, { householdId, values, error: "Check the item details and try again." });
       }
       if (status === 404) {
         return fail(404, { householdId, values, error: "This household is unavailable. Select another household." });
       }
-      return fail(502, { householdId, values, error: "Could not add the item. Refresh the list before trying again." });
+      return apiActionFailure(error, { householdId, values }, "Could not add the item. Refresh the list before trying again.");
     }
   },
 
-  buyItem: async ({ request, url }) => {
-    const householdId = url.searchParams.get("householdId");
+  buyItem: async (event) => {
+    const { request } = event;
+    const api = createApiClient(event);
+    const householdId = selectedHouseholdId(event);
     const formData = await request.formData();
     const itemId = readText(formData, "itemId");
 
@@ -100,24 +98,22 @@ export const actions = {
 
     const unavailable = "This item is no longer available in the selected household.";
     try {
-      const items = await loadShoppingItems(householdId);
+      const items = await loadShoppingItems(api, householdId);
       if (!items.some((item) => item.id === itemId)) {
         return fail(404, { householdId, error: unavailable });
       }
 
-      await axios.put(`${shoppingItemsUrl}/${encodeURIComponent(itemId)}/buy`, undefined, {
-        timeout: requestTimeout,
-      });
+      await api.put(`/api/shopping-items/${encodeURIComponent(itemId)}/buy`);
       return { householdId, success: "Item marked as bought." };
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const status = apiStatus(error);
       if (status === 400) {
         return fail(400, { householdId, error: "Only open items can be marked as bought. Refresh the list to see its current status." });
       }
       if (status === 404) {
         return fail(404, { householdId, error: unavailable });
       }
-      return fail(502, { householdId, error: "Could not mark the item as bought. Refresh the list before trying again." });
+      return apiActionFailure(error, { householdId }, "Could not mark the item as bought. Refresh the list before trying again.");
     }
   },
 };

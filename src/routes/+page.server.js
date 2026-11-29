@@ -1,10 +1,7 @@
-import axios from "axios";
-import { API_BASE_URL } from "$app/env/private";
+import { apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 
-const api = axios.create({
-  baseURL: API_BASE_URL.replace(/\/+$/, ""),
-  timeout: 10_000,
-});
+const expenseDetailsUnavailable = "Ausgabendetails derzeit nicht verfügbar";
 
 function compareDeadlines(first, second) {
   if (!first.deadline) return second.deadline ? 1 : 0;
@@ -12,7 +9,7 @@ function compareDeadlines(first, second) {
   return first.deadline.localeCompare(second.deadline);
 }
 
-async function loadAssignedChores(householdId, memberId) {
+async function loadAssignedChores(api, householdId, memberId) {
   const { data } = await api.get("/api/chores", { params: { householdId, status: "ASSIGNED" } });
   return data.filter((chore) => chore.householdId === householdId
     && chore.status === "ASSIGNED" && chore.assignedMemberId === memberId)
@@ -20,13 +17,13 @@ async function loadAssignedChores(householdId, memberId) {
     .sort(compareDeadlines);
 }
 
-async function loadOpenShoppingItems(householdId) {
+async function loadOpenShoppingItems(api, householdId) {
   const { data } = await api.get("/api/shopping-items", { params: { householdId, status: "OPEN" } });
   return data.filter((item) => item.householdId === householdId && item.status === "OPEN")
     .map(({ id, name, quantity }) => ({ id, name, quantity }));
 }
 
-async function loadOpenPayments(memberId, householdMemberIds) {
+async function loadOpenPayments(api, memberId, householdMemberIds) {
   const { data } = await api.get("/api/expense-shares", { params: { memberId } });
   const shares = data.filter((share) => share.memberId === memberId && share.status === "OPEN");
   const expenseIds = [...new Set(shares.map(({ expenseId }) => expenseId))];
@@ -36,31 +33,48 @@ async function loadOpenPayments(memberId, householdMemberIds) {
       if (expense.id === expenseId && householdMemberIds.has(expense.createdByMemberId)) {
         return [expenseId, { title: expense.title, deadline: expense.deadline }];
       }
-    } catch {
+    } catch (error) {
       // The open share can still be shown when its expense details are unavailable.
+      return [expenseId, { error: apiErrorMessage(error, expenseDetailsUnavailable, "de") }];
     }
     return [expenseId, null];
   })));
 
   return shares.map(({ id, expenseId, amountShare }) => {
     const expense = expenses.get(expenseId);
-    return { id, amountShare, title: expense?.title, deadline: expense?.deadline, expenseUnavailable: !expense };
+    const expenseError = expense ? expense.error : expenseDetailsUnavailable;
+    return { id, amountShare, title: expense?.title, deadline: expense?.deadline, expenseError };
   }).sort(compareDeadlines);
 }
 
-export async function load({ url }) {
-  const requestedHouseholdId = url.searchParams.get("householdId");
-  const requestedMemberId = url.searchParams.get("memberId");
+const authMessages = new Map([
+  ["cancelled", "Die Anmeldung wurde abgebrochen. Du kannst sie erneut starten."],
+  ["invalid-callback", "Deine Anmeldung konnte nicht zugeordnet werden. Bitte starte sie erneut."],
+  ["missing-code", "Die Anmeldung wurde nicht abgeschlossen. Bitte versuche es erneut."],
+  ["exchange-failed", "Die Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut."],
+  ["configuration", "Die Anmeldung ist momentan nicht eingerichtet. Prüfe die Auth0-Konfiguration von Roomies."],
+  ["unavailable", "Die Anmeldung ist zurzeit nicht verfügbar. Bitte versuche es später erneut."],
+  ["logout-failed", "Du wurdest bei Roomies abgemeldet. Die Auth0-Abmeldung konnte nicht gestartet werden."],
+]);
+
+export async function load(event) {
+  const { url, locals } = event;
+  const requestedHouseholdId = selectedHouseholdId(event);
+  const requestedMemberId = locals.householdContext?.membership.memberId ?? url.searchParams.get("memberId");
   const result = {
     households: [], householdId: "", members: [], memberId: "", chores: [], shoppingItems: [], payments: [],
     householdError: "", choreError: "", memberError: "", shoppingError: "", paymentError: "",
   };
+  if (!locals.session) return { ...result, authMessage: authMessages.get(url.searchParams.get("auth")) };
+  const api = createApiClient(event);
 
   try {
-    const { data } = await api.get("/api/households");
-    result.households = data.map(({ id, name }) => ({ id, name }));
-  } catch {
-    return { ...result, householdError: "Die Haushalte konnten nicht geladen werden." };
+    result.households = await loadHouseholds(api, locals.householdContext);
+  } catch (error) {
+    if (locals.session.environment === "DEMO" && apiStatus(error) === 403) {
+      return { ...result, householdError: "Dieses Auth0-Konto hat keinen Zugriff auf Roomies Demo. Melde dich mit dem freigegebenen Demo-Konto an." };
+    }
+    return { ...result, householdError: apiErrorMessage(error, "Die Haushalte konnten nicht geladen werden.", "de") };
   }
 
   if (!requestedHouseholdId || result.households.length === 0) return result;
@@ -73,14 +87,14 @@ export async function load({ url }) {
     api.get("/api/members", { params: { householdId: result.householdId } }).then(({ data }) =>
       data.filter((member) => member.householdId === result.householdId)
         .map(({ id, name }) => ({ id, name }))),
-    loadOpenShoppingItems(result.householdId),
+    loadOpenShoppingItems(api, result.householdId),
   ]);
 
   if (shoppingItems.status === "fulfilled") result.shoppingItems = shoppingItems.value;
-  else result.shoppingError = "Die Einkaufsliste konnte nicht geladen werden.";
+  else result.shoppingError = apiErrorMessage(shoppingItems.reason, "Die Einkaufsliste konnte nicht geladen werden.", "de");
 
   if (members.status === "rejected") {
-    return { ...result, memberError: "Die Mitglieder konnten nicht geladen werden." };
+    return { ...result, memberError: apiErrorMessage(members.reason, "Die Mitglieder konnten nicht geladen werden.", "de") };
   }
   result.members = members.value;
 
@@ -92,15 +106,15 @@ export async function load({ url }) {
 
   result.memberId = requestedMemberId;
   const [chores, payments] = await Promise.allSettled([
-    loadAssignedChores(result.householdId, result.memberId),
-    loadOpenPayments(result.memberId, householdMemberIds),
+    loadAssignedChores(api, result.householdId, result.memberId),
+    loadOpenPayments(api, result.memberId, householdMemberIds),
   ]);
 
   if (chores.status === "fulfilled") result.chores = chores.value;
-  else result.choreError = "Deine Chores konnten nicht geladen werden.";
+  else result.choreError = apiErrorMessage(chores.reason, "Deine Chores konnten nicht geladen werden.", "de");
 
   if (payments.status === "fulfilled") result.payments = payments.value;
-  else result.paymentError = "Deine offenen Zahlungen konnten nicht geladen werden.";
+  else result.paymentError = apiErrorMessage(payments.reason, "Deine offenen Zahlungen konnten nicht geladen werden.", "de");
 
   return result;
 }
