@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { goalForMonth, isGoalTarget, readMonthlyGoals, updateMonthlyGoal } from "#lib/monthly-goals.js";
 
-  let { storageKey, month, score, previousMonth, previousScore, nextDeadline } = $props();
+  let { storageKey, month, score, previousMonth, previousScore, nextDeadline, onTargetChange } = $props();
   let ready = $state(false);
   let goals = $state([]);
   let inputTarget = $state();
@@ -15,6 +15,7 @@
   onMount(() => {
     goals = readMonthlyGoals(storageKey);
     inputTarget = goalForMonth(goals, month) ?? undefined;
+    onTargetChange?.(inputTarget ?? null);
     ready = true;
   });
 
@@ -42,6 +43,7 @@
       return;
     }
     goals = updateMonthlyGoal(goals, month, inputTarget);
+    onTargetChange?.(inputTarget);
     try {
       localStorage.setItem(storageKey, JSON.stringify(goals));
       feedback = "Monatsziel gespeichert.";

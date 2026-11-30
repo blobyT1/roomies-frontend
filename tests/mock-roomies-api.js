@@ -18,6 +18,9 @@ const getResponses = {
   "/api/households/household-1": () => household,
   "/api/members": () => members,
   "/api/roomie-scores": () => [],
+  "/api/roomie-scores/breakdown": ({ householdId, month, memberId }) => ({
+    householdId, month, memberId, chorePoints: 0, shoppingPoints: 0, reliabilityPoints: 0, totalScore: 0, entries: [],
+  }),
   "/api/chores": ({ status }) => chores.filter((chore) => !status || status === chore.status),
   "/api/chores/chore-2": () => chores[1],
   "/api/chore-rotations": () => [{
@@ -67,11 +70,14 @@ export function createMockRoomiesApi(tokens, { real = false } = {}) {
     requests.push(call);
 
     const key = `${method} ${path}`;
+    const query = real && key === "GET /api/roomie-scores/breakdown"
+      ? { ...params, memberId: memberships.get(headers.authorization)?.find((row) => row.householdId === params.householdId)?.memberId }
+      : params;
     const failure = acceptedHeaders.has(headers.authorization) ? failures.get(key) : 401;
     const [status, value] = failure ? [failure, { message: "Private backend diagnostic" }]
       : overrides.get(key)?.(call) ?? (key === "GET /api/onboarding/memberships" && real
         ? [200, memberships.get(headers.authorization) ?? []]
-        : method === "GET" && getResponses[path] ? [200, getResponses[path](params)] : mutationResponses[key] ?? [404, {}]);
+        : method === "GET" && getResponses[path] ? [200, getResponses[path](query)] : mutationResponses[key] ?? [404, {}]);
     response.writeHead(status, { "content-type": "application/json" }).end(status === 204 ? "" : JSON.stringify(value));
   }
 

@@ -204,7 +204,7 @@ test("anonymous entry is public, protected pages and actions are guarded", async
   assert.match(html, /roomies-theme-mode/);
   assert.doesNotMatch(html, /href="\/chores"/);
   assert.match(page.headers.get("cache-control"), /no-store/);
-  for (const path of ["/chores", "/shopping", "/finances", "/members", "/household", "/onboarding"]) {
+  for (const path of ["/chores", "/shopping", "/finances", "/members", "/household", "/roomie-score", "/onboarding"]) {
     assert.equal(redirectLocation(await browser.request(path)), "/");
   }
   assert.deepEqual(await (await browser.request("/chores/__data.json")).json(), { type: "redirect", status: 303, location: "/" });
@@ -280,7 +280,7 @@ test("login persists an encrypted session, protects logout and keeps tokens out 
   const layoutData = await (await browser.request("/__data.json")).text();
   assert.match(layoutData, /Test Roomie/);
   assert.doesNotMatch(layoutData, /test-api-token|test-client-secret|auth0\|test-subject/);
-  for (const path of ["/chores", "/shopping", "/finances", "/members", "/household"]) {
+  for (const path of ["/chores", "/shopping", "/finances", "/members", "/household", "/roomie-score"]) {
     assert.equal((await browser.request(path)).status, 200);
   }
   const mutation = await browser.request("/household?householdId=household-1&/createHousehold", {
@@ -351,8 +351,9 @@ test("every page loads its API data with the current session's token", async () 
     ["/chores?householdId=household-1&status=OPEN", /Sweep the kitchen/, ["/api/members", "/api/chores", "/api/chore-rotations", "/api/chores/chore-2"]],
     ["/shopping?householdId=household-1", /Test milk/, ["/api/shopping-items"]],
     ["/finances?householdId=household-1", /Shared groceries/, ["/api/members", "/api/expenses", "/api/expenses", "/api/expense-shares"]],
-    ["/members?householdId=household-1", /Test Member/, ["/api/members", "/api/roomie-scores"]],
+    ["/members?householdId=household-1", /Test Member/, ["/api/members"]],
     ["/household?householdId=household-1", /Test Household/, ["/api/households/household-1"]],
+    ["/roomie-score?householdId=household-1", /Meine Punkteabrechnung/, ["/api/chores", "/api/roomie-scores", "/api/roomie-scores/breakdown", "/api/roomie-scores/breakdown"]],
   ];
   for (const [path, content, endpoints] of cases) {
     const apiStart = backend.requests.length;
@@ -955,6 +956,9 @@ test("Demo retains manual member selection and blocks Real-only actions", async 
 
 const scorePath = "/api/roomie-scores";
 const scoreEndpoint = `GET ${scorePath}`;
+const breakdownPath = `${scorePath}/breakdown`;
+const breakdownEndpoint = `GET ${breakdownPath}`;
+const roomieScorePage = `/roomie-score?${householdQuery}`;
 const shoppingPage = `/shopping?${householdQuery}`;
 
 function scoreRow(month, overrides = {}) {
@@ -969,7 +973,7 @@ function extractSection(html, heading) {
   return html.match(new RegExp(`<section[^>]*aria-labelledby="${heading}"[^>]*>[\\s\\S]*?</section>`))?.[0] ?? "";
 }
 
-test("dashboard uses the verified Real member, selected Demo member and current Zurich month", async (context) => {
+test("the Roomie Score page renders personal bookings for the verified Real member or selected Demo member", async (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-30T23:30:00Z") });
   const reply = ({ params }) => [200, [
     scoreRow(params.month, { memberId: "member-2", memberName: "Second Member", chorePoints: 5, shoppingPoints: 3, reliabilityPoints: 1, totalScore: 9, rank: 2, monthlyWinner: false }),
@@ -978,12 +982,39 @@ test("dashboard uses the verified Real member, selected Demo member and current 
   ]];
   mockBackendResponse(context, scoreEndpoint, reply);
   mockBackendResponse(context, scoreEndpoint, reply, demoBackend);
+  const entry = (id, title, category, reason, points, time) => ({
+    id, title, category, reason, points, occurredAt: `2026-12-02T${time}:00`,
+  });
+  const entries = [
+    entry("payment:1", "Internet", "RELIABILITY", "PAYMENT_ON_TIME", 3, "18:30"),
+    entry("shopping:1", "Hafermilch", "SHOPPING", "SHOPPING_BOUGHT", 5, "17:30"),
+    entry("shopping:2", "Brot", "SHOPPING", "SHOPPING_BOUGHT", 1, "17:15"),
+    entry("chore:1:completed", "Küche putzen", "CHORE", "CHORE_COMPLETED", 15, "12:30"),
+    entry("chore:1:on-time", "Küche putzen", "RELIABILITY", "CHORE_ON_TIME", 1, "12:30"),
+  ];
+  mockBackendResponse(context, breakdownEndpoint, ({ params }) => [200, {
+    ...scoreRow(params.month), entries,
+  }]);
+  mockBackendResponse(context, breakdownEndpoint, ({ params }) => [200, {
+    ...scoreRow(params.month, { memberId: params.memberId, chorePoints: 5, shoppingPoints: 3, reliabilityPoints: 1, totalScore: 9 }),
+    entries: [entry("demo-chore:1", "Demo-Aufgabe", "CHORE", "CHORE_COMPLETED", 5, "12:30")],
+  }], demoBackend);
   const real = await signedInBrowser();
   const demo = await signedInDemo({ accessToken: secondApiToken });
 
   const dashboard = `/?${householdQuery}&memberId=member-2`;
-  const realScore = extractSection(await (await real.request(dashboard)).text(), "roomie-score");
-  assert.match(realScore, /datetime="2026-12"/);
+  const home = await (await real.request(dashboard)).text();
+  assert.match(home, /\/roomie-score\?householdId=household-1[^"]*"[^>]*>Zum Roomie Score/);
+  assert.match(home, /Sweep the kitchen/);
+  const overview = extractSection(home, "roomie-score");
+  assert.match(overview, /datetime="2026-12"/);
+  assert.match(overview, />25<\/strong>/);
+  assert.match(overview, /Rang 1/);
+  assert.match(home.replace(/<!--[\s\S]*?-->/g, ""), /<\/header>\s*<div[^>]*>\s*<section[^>]*aria-labelledby="roomie-score"/);
+  assert.doesNotMatch(home, /id="roomie-leaderboard"|id="score-breakdown"/);
+  const realPage = await (await real.request(`${roomieScorePage}&memberId=member-2`)).text();
+  const realScore = extractSection(realPage, "roomie-score");
+  assert.match(realPage, /type="month"[^>]*value="2026-12"/);
   assert.match(realScore, /Gesamtpunkte/);
   assert.match(realScore, />25<\/strong>/);
   assert.match(realScore, /score-donut-filled/);
@@ -992,21 +1023,40 @@ test("dashboard uses the verified Real member, selected Demo member and current 
   for (const [label, value] of [["Chore Points", 15], ["Shopping Points", 6], ["Reliability Points", 4]]) {
     assert.match(realScore, new RegExp(`${label}</dt>\\s*<dd[^>]*>${value}</dd>`));
   }
-  assert.match(realScore, /members\?householdId=household-1#roomie-leaderboard/);
   assert.doesNotMatch(realScore, />9<\/strong>|>300<\/strong>/);
+  const realBookings = extractSection(realPage, "score-breakdown").replace(/<!--[\s\S]*?-->/g, "");
+  assert.match(realBookings, /25 Punkte in diesem Monat/);
+  assert.match(realBookings, /Internet[\s\S]*02\.12\.2026 · 18:30[\s\S]*Ausgabenanteil fristgerecht bezahlt[\s\S]*\+3/);
+  assert.match(realBookings, /Hafermilch[\s\S]*Artikel gekauft[\s\S]*\+5/);
+  assert.match(realBookings, /Küche putzen[\s\S]*Chore erledigt[\s\S]*\+15[\s\S]*Küche putzen[\s\S]*Chore fristgerecht erledigt[\s\S]*\+1/);
+  assert.ok(realPage.indexOf(realScore) < realPage.indexOf('aria-labelledby="roomie-leaderboard"')
+    && realPage.indexOf('aria-labelledby="roomie-leaderboard"') < realPage.indexOf('aria-labelledby="score-breakdown"'));
   assert.deepEqual(backend.requests.findLast(({ path }) => path === scorePath).params, { householdId: "household-1", month: "2026-12" });
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === breakdownPath).params, { householdId: "household-1", month: "2026-12" });
+  assert.doesNotMatch(realPage, /test-api-token|test-client-secret/);
 
-  const demoScore = extractSection(await (await demo.request(dashboard)).text(), "roomie-score");
+  const demoHome = await (await demo.request(dashboard)).text();
+  assert.match(demoHome, /\/roomie-score\?householdId=household-1&amp;memberId=member-2/);
+  assert.match(extractSection(demoHome, "roomie-score"), />9<\/strong>/);
+  const demoPage = await (await demo.request(`${roomieScorePage}&memberId=member-2`)).text();
+  const demoScore = extractSection(demoPage, "roomie-score");
   assert.match(demoScore, />9<\/strong>/);
   assert.match(demoScore, /Rang 2/);
-  assert.match(demoScore, /members\?householdId=household-1&amp;memberId=member-2#roomie-leaderboard/);
   assert.doesNotMatch(demoScore, />25<\/strong>/);
-  assert.equal(demoBackend.requests.findLast(({ path }) => path === scorePath).authorization, `Bearer ${secondApiToken}`);
-  for (const path of [`/?${householdQuery}`, `/?${householdQuery}&memberId=foreign`]) {
-    const unselected = extractSection(await (await demo.request(path)).text(), "roomie-score");
-    assert.match(unselected, /Wähle ein Mitglied aus/);
-    assert.doesNotMatch(unselected, /Gesamtpunkte/);
+  assert.match(extractSection(demoPage, "score-breakdown"), /Demo-Aufgabe/);
+  const demoRequest = demoBackend.requests.findLast(({ path }) => path === breakdownPath);
+  assert.equal(demoRequest.authorization, `Bearer ${secondApiToken}`);
+  assert.deepEqual(demoRequest.params, { householdId: "household-1", month: "2026-12", memberId: "member-2" });
+  const start = demoBackend.requests.length;
+  for (const [query, message] of [["", /Wähle ein Mitglied/], ["&memberId=foreign", /gehört nicht zum ausgewählten Haushalt/]]) {
+    const unselected = await (await demo.request(roomieScorePage + query)).text();
+    assert.match(extractSection(unselected, "roomie-score"), message);
+    assert.doesNotMatch(unselected, /class="score-donut|Demo-Aufgabe/);
   }
+  assert.ok(demoBackend.requests.slice(start).every(({ path }) => path !== breakdownPath));
+  const members = await (await real.request("/members")).text();
+  assert.match(members, /Deactivate Second Member/);
+  assert.doesNotMatch(members, /id="roomie-leaderboard"/);
 });
 
 test("leaderboard honors tied winners, keeps historical members and scopes each month to the selected household", async (context) => {
@@ -1029,21 +1079,21 @@ test("leaderboard honors tied winners, keeps historical members and scopes each 
     return [200, []];
   });
   const browser = await signedInBrowser();
-  const path = `/members?${householdQuery}`;
+  const path = roomieScorePage;
   const current = extractSection(await (await browser.request(path)).text(), "roomie-leaderboard");
-  assert.match(current, /datetime="2026-12"/);
-  assert.match(current, /No points have been earned this month/);
+  assert.match(current, /Diesen Monat wurden noch keine Punkte gesammelt/);
   assert.doesNotMatch(current, /Monthly Winner/);
-  const dashboard = extractSection(await (await browser.request("/")).text(), "roomie-score");
-  assert.match(dashboard, />0<\/strong>/);
-  assert.doesNotMatch(dashboard, /score-donut-filled/);
-  assert.deepEqual(backend.requests.findLast(({ path }) => path === scorePath).params, {
+  const personal = extractSection(await (await browser.request(path)).text(), "roomie-score");
+  assert.match(personal, />0<\/strong>/);
+  assert.doesNotMatch(personal, /score-donut-filled/);
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === breakdownPath).params, {
     householdId: "household-1", month: "2026-11",
   });
 
-  const history = extractSection(await (await browser.request(`${path}&month=${previous}`)).text(), "roomie-leaderboard");
-  assert.match(history, /type="month"[^>]*value="2026-10"/);
-  assert.match(history, /name="householdId" value="household-1"/);
+  const historyPage = await (await browser.request(`${path}&month=${previous}`)).text();
+  const history = extractSection(historyPage, "roomie-leaderboard");
+  assert.match(historyPage, /type="month"[^>]*value="2026-10"/);
+  assert.match(historyPage, /name="householdId" value="household-1"/);
   assert.match(history, /Former Roomie/);
   assert.match(history, /<td>3<\/td>\s*<th scope="row"[^>]*>\s*Second Member/);
   assert.match(history, /<tr class="[^"]*\bown-score\b[^"]*">\s*<td>1<\/td>\s*<th scope="row"[^>]*>\s*Test Member/);
@@ -1052,34 +1102,45 @@ test("leaderboard honors tied winners, keeps historical members and scopes each 
   assert.deepEqual(bars.map(([, bar]) => [...bar.matchAll(/width:\s*(\d+)%/g)].map(([, width]) => Number(width))),
     [[60, 24, 16], [60, 24, 16], [20, 16, 4]]);
   assert.doesNotMatch(history, /Wrong Month/);
-  assert.match(history, /\/members\?householdId=household-1#roomie-leaderboard[^>]*>Current month/);
+  assert.match(historyPage, /\/roomie-score\?householdId=household-1[^>]*>Aktueller Monat/);
 
-  const other = extractSection(await (await browser.request(`/members?householdId=household-2&month=${previous}`)).text(), "roomie-leaderboard");
+  const other = extractSection(await (await browser.request(`/roomie-score?householdId=household-2&month=${previous}`)).text(), "roomie-leaderboard");
   assert.match(other, /Second Roomie/);
   assert.doesNotMatch(other, /Former Roomie|Wrong Household/);
   assert.deepEqual(backend.requests.findLast(({ path }) => path === scorePath).params, { householdId: "household-2", month: previous });
-  assert.match(await (await browser.request(`${path}&month=2026-09`)).text(), /No Roomie Scores are recorded/);
+  assert.match(await (await browser.request(`${path}&month=2026-09`)).text(), /Für diesen Monat gibt es noch keine Rangliste/);
 
   const start = backend.requests.length;
   for (const invalid of ["2026-13", "2027-01", "foo"]) {
-    assert.match(await (await browser.request(`${path}&month=${invalid}`)).text(), /Choose a valid month/);
+    assert.match(await (await browser.request(`${path}&month=${invalid}`)).text(), /Wähle einen gültigen Monat/);
   }
-  assert.ok(backend.requests.slice(start).every(({ path }) => path !== scorePath));
+  assert.ok(backend.requests.slice(start).every(({ path }) => path !== scorePath && path !== breakdownPath));
 });
 
-test("empty score data and score errors preserve other dashboard and member sections", async (context) => {
+test("empty bookings, mismatched responses and score endpoint failures are handled independently", async (context) => {
   const browser = await signedInBrowser();
-  const home = await (await browser.request("/")).text();
-  assert.match(home, /noch kein Roomie Score/);
-  assert.match(home, /Sweep the kitchen/);
+  const page = await (await browser.request(roomieScorePage)).text();
+  assert.match(extractSection(page, "score-breakdown"), /keine Punktebuchungen/);
   backend.failures.set(scoreEndpoint, 503);
   context.after(() => backend.failures.delete(scoreEndpoint));
-  const unavailable = await (await browser.request("/")).text();
-  assert.match(unavailable, /Der Roomie Score konnte nicht geladen werden/);
-  for (const content of [/Sweep the kitchen/, /Test milk/, /Shared groceries/]) assert.match(unavailable, content);
-  const members = await (await browser.request("/members")).text();
-  assert.match(members, /Could not load the Roomie Score leaderboard/);
-  assert.match(members, /Deactivate Second Member/);
+  const unavailable = await (await browser.request(roomieScorePage)).text();
+  assert.match(extractSection(unavailable, "roomie-leaderboard"), /Die Rangliste konnte nicht geladen werden/);
+  assert.match(extractSection(unavailable, "roomie-score"), />0<\/strong>/);
+  assert.match(extractSection(unavailable, "score-breakdown"), /keine Punktebuchungen/);
+  const dashboardUnavailable = await (await browser.request("/")).text();
+  assert.match(extractSection(dashboardUnavailable, "roomie-score"), /Dein Roomie Score konnte nicht geladen werden/);
+  assert.match(dashboardUnavailable, /Sweep the kitchen/);
+  backend.failures.delete(scoreEndpoint);
+  mockBackendResponse(context, scoreEndpoint, ({ params }) => [200, [scoreRow(params.month)]]);
+  mockBackendResponse(context, breakdownEndpoint, ({ params }) => [200, {
+    ...scoreRow(params.month, { memberId: "member-2" }), entries: [{ title: "Foreign booking" }],
+  }]);
+  const mismatched = await (await browser.request(roomieScorePage)).text();
+  assert.match(extractSection(mismatched, "score-breakdown"), /Die Punkteabrechnung konnte nicht geladen werden/);
+  assert.match(extractSection(mismatched, "roomie-score"), />25<\/strong>/);
+  assert.doesNotMatch(mismatched, /Foreign booking/);
+  const home = await (await browser.request("/")).text();
+  for (const content of [/Sweep the kitchen/, /Test milk/, /Shared groceries/]) assert.match(home, content);
 });
 
 function pointsOptions(html, id) {
@@ -1159,6 +1220,7 @@ test("all main headings have a labelled native info dialog with a close control"
     [guest, "/", "Welcome to Roomies"], [guest, "/demo/unlock", "Roomies Demo"], [real, "/", "Dashboard"],
     [real, "/chores", "Chores"], [real, "/shopping", "Shopping List"], [real, "/finances", "Finances"],
     [real, "/members", "Members"], [real, "/household", "Household"], [real, "/onboarding", "Household Onboarding"],
+    [real, "/roomie-score", "Roomie Score"],
   ]) {
     const html = await (await browser.request(path)).text();
     const markup = html.replace(/<!--[\s\S]*?-->/g, "");

@@ -1,4 +1,5 @@
 import { apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
+import { loadAssignedChores } from "#lib/server/assigned-chores.js";
 import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 import { currentScoreMonth, loadRoomieScores, previousScoreMonth } from "#lib/server/roomie-scores.js";
 
@@ -10,12 +11,20 @@ function compareDeadlines(first, second) {
   return first.deadline.localeCompare(second.deadline);
 }
 
-async function loadAssignedChores(api, householdId, memberId) {
-  const { data } = await api.get("/api/chores", { params: { householdId, status: "ASSIGNED" } });
-  return data.filter((chore) => chore.householdId === householdId
-    && chore.status === "ASSIGNED" && chore.assignedMemberId === memberId)
-    .map(({ id, title, deadline }) => ({ id, title, deadline }))
-    .sort(compareDeadlines);
+async function loadDashboardScore(api, householdId, month, memberId) {
+  const scores = await loadRoomieScores(api, householdId, month);
+  const score = scores.find((entry) => entry.memberId === memberId)
+    ?? { chorePoints: 0, shoppingPoints: 0, reliabilityPoints: 0, totalScore: 0 };
+  if (score.totalScore !== 0) return { score, previousMonth: "", previousScore: null };
+
+  const previousMonth = previousScoreMonth(month);
+  try {
+    const previousScores = await loadRoomieScores(api, householdId, previousMonth);
+    const previousScore = previousScores.find((entry) => entry.memberId === memberId)?.totalScore ?? 0;
+    return { score, previousMonth, previousScore };
+  } catch {
+    return { score, previousMonth, previousScore: null };
+  }
 }
 
 async function loadOpenShoppingItems(api, householdId) {
@@ -65,7 +74,7 @@ export async function load(event) {
   const result = {
     households: [], householdId: "", members: [], memberId: "", chores: [], shoppingItems: [], payments: [],
     householdError: "", choreError: "", memberError: "", shoppingError: "", paymentError: "",
-    roomieScore: null, scoreMonth: "", scoreError: "", previousMonth: "", previousScore: null,
+    roomieScore: null, scoreMonth: "", scoreError: "",
   };
   if (!locals.session) return { ...result, authMessage: authMessages.get(url.searchParams.get("auth")) };
   const api = createApiClient(event);
@@ -86,22 +95,15 @@ export async function load(event) {
 
   result.householdId = requestedHouseholdId;
   result.scoreMonth = currentScoreMonth();
-  const [members, shoppingItems, scores] = await Promise.allSettled([
+  const [members, shoppingItems] = await Promise.allSettled([
     api.get("/api/members", { params: { householdId: result.householdId } }).then(({ data }) =>
       data.filter((member) => member.householdId === result.householdId)
         .map(({ id, name }) => ({ id, name }))),
     loadOpenShoppingItems(api, result.householdId),
-    loadRoomieScores(api, result.householdId, result.scoreMonth),
   ]);
 
   if (shoppingItems.status === "fulfilled") result.shoppingItems = shoppingItems.value;
   else result.shoppingError = apiErrorMessage(shoppingItems.reason, "Die Einkaufsliste konnte nicht geladen werden.", "de");
-
-  if (scores.status === "rejected") {
-    result.scoreError = apiErrorMessage(scores.reason, "Der Roomie Score konnte nicht geladen werden.", "de");
-  } else if (locals.householdContext || (members.status === "fulfilled" && members.value.some(({ id }) => id === requestedMemberId))) {
-    result.roomieScore = scores.value.find(({ memberId }) => memberId === requestedMemberId) ?? null;
-  }
 
   if (members.status === "rejected") {
     return { ...result, memberError: apiErrorMessage(members.reason, "Die Mitglieder konnten nicht geladen werden.", "de") };
@@ -115,13 +117,10 @@ export async function load(event) {
   }
 
   result.memberId = requestedMemberId;
-  result.previousMonth = previousScoreMonth(result.scoreMonth);
-  const [chores, payments, previousScores] = await Promise.allSettled([
+  const [chores, payments, score] = await Promise.allSettled([
     loadAssignedChores(api, result.householdId, result.memberId),
     loadOpenPayments(api, result.memberId, householdMemberIds),
-    !result.scoreError && !result.roomieScore?.totalScore
-      ? loadRoomieScores(api, result.householdId, result.previousMonth)
-      : null,
+    loadDashboardScore(api, result.householdId, result.scoreMonth, result.memberId),
   ]);
 
   if (chores.status === "fulfilled") result.chores = chores.value;
@@ -129,9 +128,8 @@ export async function load(event) {
 
   if (payments.status === "fulfilled") result.payments = payments.value;
   else result.paymentError = apiErrorMessage(payments.reason, "Deine offenen Zahlungen konnten nicht geladen werden.", "de");
-  if (previousScores.status === "fulfilled" && previousScores.value) {
-    result.previousScore = previousScores.value.find(({ memberId }) => memberId === result.memberId)?.totalScore ?? 0;
-  }
+  if (score.status === "fulfilled") result.roomieScore = score.value;
+  else result.scoreError = apiErrorMessage(score.reason, "Dein Roomie Score konnte nicht geladen werden.", "de");
 
   return result;
 }

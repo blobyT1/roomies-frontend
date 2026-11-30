@@ -1,9 +1,8 @@
 <script>
   import { navigating } from "$app/state";
-  import MonthlyGoal from "#lib/MonthlyGoal.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
+  import RoomieScoreOverview from "#lib/RoomieScoreOverview.svelte";
   import { monthlyGoalKey } from "#lib/monthly-goals.js";
-  import { roomieScoreParts } from "#lib/roomie-score-parts.js";
   import { formatAmount } from "./finances/amounts.js";
 
   let { data } = $props();
@@ -14,13 +13,12 @@
   let selectedMember = $derived(data.membership ? { name: data.membership.memberName } : members.find(({ id }) => id === memberId));
   let loading = $derived(navigating.to?.route.id === "/");
   let actorParams = $derived(data.membership ? {} : { actingMemberId: memberId });
-  let goalMemberId = $derived(data.membership?.memberId ?? memberId);
   let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, ...actorParams, status: "MINE" })}`);
   let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
   let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, ...actorParams, filter: "my-debts" })}`);
-  let scoresHref = $derived(`/members?${new URLSearchParams({
+  let scoresHref = $derived(`/roomie-score?${new URLSearchParams({
     householdId, ...(data.environment === "DEMO" && memberId ? { memberId } : {}),
-  })}#roomie-leaderboard`);
+  })}`);
 
   function formatDeadline(deadline) {
     const [year, month, day] = deadline.split("-");
@@ -87,9 +85,21 @@
     <h1 class="display-5 fw-semibold text-break mb-0">
       {selectedMember && !loading ? `Hallo, ${selectedMember.name}` : "Roomies Dashboard"}
     </h1>
-    <PageInfo title="Dashboard" description="See your personal overview, assigned chores, open payments and current monthly Roomie Score." />
+    <PageInfo title="Dashboard" description="See your Roomie Score, assigned chores, open payments and your household's shopping list." />
   </div>
 </header>
+
+{#if householdId}
+  <div hidden={loading}>
+    <RoomieScoreOverview score={roomieScore?.score} rank={roomieScore?.score.rank} month={scoreMonth} href={scoresHref}
+      error={scoreError}
+      emptyMessage={memberId ? "" : "Wähle ein Mitglied für die persönliche Übersicht aus."}
+      goal={memberId ? {
+        storageKey: monthlyGoalKey(data.environment, householdId, memberId), previousMonth: roomieScore?.previousMonth ?? "",
+        previousScore: roomieScore?.previousScore ?? null, nextDeadline: chores[0]?.deadline ? formatDeadline(chores[0].deadline) : "",
+      } : null} />
+  </div>
+{/if}
 
 {#if data.environment === "DEMO" && households.length > 0}
   <div class="row g-3 mb-4">
@@ -134,48 +144,6 @@
   {:else if !householdId}
     <p class="text-body-secondary">Wähle einen Haushalt aus.</p>
   {:else}
-    <section class="card card-body mb-4" aria-labelledby="roomie-score">
-      {@render sectionHeading("roomie-score", "Roomie Score", scoresHref, "Zur Rangliste")}
-      <p class="small text-body-secondary mb-2"><time datetime={scoreMonth}>{scoreMonth}</time></p>
-      {#if scoreError}
-        <p class="alert alert-warning mb-0" role="alert">{scoreError}</p>
-      {:else if !selectedMember}
-        <p class="text-body-secondary mb-0">Wähle ein Mitglied aus, um seinen Roomie Score zu sehen.</p>
-      {:else if !roomieScore}
-        <p class="text-body-secondary mb-0">Für dieses Mitglied liegt noch kein Roomie Score für diesen Monat vor.</p>
-      {:else}
-        {@const scale = Math.max(1, roomieScore.totalScore)}
-        <div class="d-flex flex-wrap align-items-center gap-4">
-          <div class="score-donut flex-shrink-0" class:score-donut-filled={roomieScore.totalScore > 0}
-            style:--chore-share={`${100 * roomieScore.chorePoints / scale}%`}
-            style:--shopping-share={`${100 * roomieScore.shoppingPoints / scale}%`}>
-            <div class="score-donut-center">
-              <strong class="h2 roomies-accent-text mb-0">{roomieScore.totalScore}</strong>
-              <span class="small text-body-secondary">Gesamtpunkte</span>
-            </div>
-          </div>
-          <div>
-            <dl class="d-flex flex-wrap gap-3 gap-lg-4 mb-2">
-              {#each roomieScoreParts as { key, label, color } (key)}
-                <div>
-                  <dt><span class="roomie-score-dot" style:background-color={color} aria-hidden="true"></span> {label}</dt>
-                  <dd class="mb-0">{roomieScore[key]}</dd>
-                </div>
-              {/each}
-            </dl>
-            <span class="badge roomies-tint roomies-accent-text">Rang {roomieScore.rank}</span>
-          </div>
-        </div>
-      {/if}
-      {#if goalMemberId}
-        {@const goalKey = monthlyGoalKey(data.environment, householdId, goalMemberId)}
-        {#key `${goalKey}:${scoreMonth}`}
-          <MonthlyGoal storageKey={goalKey} month={scoreMonth} score={scoreError ? null : (roomieScore?.totalScore ?? 0)}
-            previousMonth={data.previousMonth} previousScore={data.previousScore}
-            nextDeadline={chores[0]?.deadline ? formatDeadline(chores[0].deadline) : ""} />
-        {/key}
-      {/if}
-    </section>
     {#if memberError}
       <p class="alert alert-warning" role="alert">{memberError}</p>
     {:else if members.length === 0}
@@ -265,33 +233,3 @@
   {/if}
 </div>
 {/if}
-
-<style>
-  .score-donut {
-    display: grid;
-    place-items: center;
-    width: 9rem;
-    height: 9rem;
-    border-radius: 50%;
-    background: var(--roomie-score-track);
-  }
-
-  .score-donut-filled {
-    background: conic-gradient(
-      var(--roomie-score-chore) 0% var(--chore-share),
-      var(--roomie-score-shopping) var(--chore-share) calc(var(--chore-share) + var(--shopping-share)),
-      var(--roomie-score-reliability) calc(var(--chore-share) + var(--shopping-share)) 100%
-    );
-  }
-
-  .score-donut-center {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    width: 75%;
-    height: 75%;
-    border-radius: 50%;
-    background: var(--roomies-surface);
-  }
-</style>

@@ -30,6 +30,7 @@
 
   const navigation = [
     { label: "Dashboard", href: "/" },
+    { label: "Roomie Score", href: "/roomie-score" },
     { label: "Chores", href: "/chores" },
     { label: "Shopping List", href: "/shopping" },
     { label: "Finances", href: "/finances" },
@@ -80,7 +81,7 @@
       {#if data.membership}
         {#if data.memberships.length > 1}
           <form method="get" action={page.url.pathname} class="d-flex flex-wrap align-items-center gap-2 py-2 py-xl-0">
-            {#if page.route.id === "/members" && page.url.searchParams.has("month")}
+            {#if page.route.id === "/roomie-score" && page.url.searchParams.has("month")}
               <input type="hidden" name="month" value={page.url.searchParams.get("month")} />
             {/if}
             <label class="visually-hidden" for="active-household">Active household</label>
