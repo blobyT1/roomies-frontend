@@ -1,18 +1,20 @@
 <script>
   import { enhance } from "$app/forms";
+  import ListPagination from "#lib/ListPagination.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
   import { shoppingPointOptions } from "#lib/points.js";
 
   let { data, form } = $props();
-  let { households, householdId, status, items, buyers, error, buyerError } = $derived(data);
+  let { households, householdId, status, items, pagination, buyers, error, buyerError } = $derived(data);
   let buyerNames = $derived(new Map(buyers.map(({ id, name }) => [id, name])));
   let feedback = $derived(form?.householdId === householdId ? form : null);
-  let actionQuery = $derived(`${shoppingQuery(householdId, status)}&`);
+  let actionQuery = $derived(`${shoppingQuery(householdId, status, (pagination?.number ?? 0) + 1)}&`);
   let submitting = $state(false);
 
-  function shoppingQuery(householdId, status) {
+  function shoppingQuery(householdId, status, pageNumber = 1) {
     const params = new URLSearchParams({ householdId });
     if (status === "BOUGHT") params.set("status", status);
+    if (pageNumber > 1) params.set("pageNumber", pageNumber);
     return `?${params}`;
   }
 
@@ -165,4 +167,5 @@
       </li>
     {/each}
   </ul>
+  <ListPagination {pagination} label="Shopping list pages" hrefFor={(number) => shoppingQuery(householdId, status, number)} />
 {/if}

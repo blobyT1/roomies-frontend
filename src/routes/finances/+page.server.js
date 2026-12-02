@@ -1,20 +1,14 @@
 import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
+import { keepPageInRange, requestedPage } from "#lib/server/list-pagination.js";
 import { parseExpenseAmount } from "./amounts.js";
+import { expenseFilters } from "./filters.js";
 
 async function loadMembers(api, householdId) {
   const { data } = await api.get("/api/members", { params: { householdId } });
   return data.filter((member) => member.householdId === householdId)
     .map((member) => ({ id: member.id, name: member.name, active: isActiveMember(member) }));
-}
-
-async function loadExpenses(api, members) {
-  const results = await Promise.all(members.map(async ({ id }) => {
-    const { data } = await api.get("/api/expenses", { params: { createdByMemberId: id } });
-    return data.filter((expense) => expense.createdByMemberId === id);
-  }));
-  return results.flat();
 }
 
 async function loadShares(api, expenseId, memberIds) {
@@ -38,9 +32,11 @@ export async function load(event) {
   const requestedHouseholdId = selectedHouseholdId(event);
   const context = locals.householdContext;
   const requestedActingMemberId = url.searchParams.get("actingMemberId");
+  const requestedFilter = url.searchParams.get("filter");
+  const filter = expenseFilters.find(({ id }) => id === requestedFilter)?.id ?? "all";
   const result = {
     households: [], householdId: "", members: [], actingMemberId: context?.membership.memberId ?? "", expenses: [],
-    householdError: "", membersError: "", expensesError: "",
+    filter, pagination: null, householdTotals: null, memberTotals: null, householdError: "", membersError: "", expensesError: "",
   };
 
   try {
@@ -64,21 +60,38 @@ export async function load(event) {
   const memberIds = new Set(result.members.map(({ id }) => id));
   if (!context && memberIds.has(requestedActingMemberId)) result.actingMemberId = requestedActingMemberId;
 
-  let expenses;
+  let expensePage;
   try {
-    expenses = await loadExpenses(api, result.members);
+    const response = await api.get("/api/expenses/paged", {
+      params: {
+        householdId: result.householdId,
+        actingMemberId: context ? undefined : result.actingMemberId || undefined,
+        filter,
+        pageNumber: requestedPage(url),
+      },
+    });
+    expensePage = response.data;
   } catch (error) {
     return { ...result, expensesError: apiErrorMessage(error, "Could not load expenses for this household. Please try again.") };
   }
 
-  expenses.sort((first, second) => second.date.localeCompare(first.date));
-  result.expenses = await Promise.all(expenses.map(async (expense) => {
-    try {
-      return { ...expense, shares: await loadShares(api, expense.id, memberIds), sharesError: false };
-    } catch (error) {
-      return { ...expense, shares: [], sharesError: true, sharesAccessError: apiErrorMessage(error) };
-    }
-  }));
+  const { page, householdTotals, memberTotals } = expensePage;
+  const pagination = { number: page.number, totalPages: page.totalPages };
+  keepPageInRange(url, pagination);
+  result.pagination = pagination;
+  result.householdTotals = householdTotals;
+  result.memberTotals = memberTotals;
+  result.expenses = page.content
+    .filter(({ expense }) => memberIds.has(expense.createdByMemberId))
+    .map(({ expense, shares }) => {
+      const householdShares = shares.filter((share) => share.expenseId === expense.id && memberIds.has(share.memberId));
+      const visibleShares = householdShares.filter((share) => {
+        if (filter === "my-debts") return share.status === "OPEN" && share.memberId === result.actingMemberId;
+        if (filter === "owed-to-me") return share.status === "OPEN" && share.memberId !== result.actingMemberId;
+        return true;
+      });
+      return { ...expense, shares: visibleShares };
+    });
   return result;
 }
 
@@ -158,8 +171,8 @@ export const actions = {
       const memberIds = new Set(members.map(({ id }) => id));
       if (!memberIds.has(memberId)) return fail(404, { householdId, error: unavailable });
 
-      const expenses = await loadExpenses(api, members);
-      if (!expenses.some(({ id }) => id === expenseId)) return fail(404, { householdId, error: unavailable });
+      const { data: expense } = await api.get(`/api/expenses/${encodeURIComponent(expenseId)}`);
+      if (!memberIds.has(expense.createdByMemberId)) return fail(404, { householdId, error: unavailable });
 
       const shares = await loadShares(api, expenseId, memberIds);
       const share = shares.find(({ id }) => id === shareId);

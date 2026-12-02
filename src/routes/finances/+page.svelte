@@ -1,12 +1,15 @@
 <script>
   import { enhance } from "$app/forms";
-  import { navigating, page } from "$app/state";
+  import { navigating } from "$app/state";
+  import ListPagination from "#lib/ListPagination.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
   import CreateExpenseForm from "./CreateExpenseForm.svelte";
   import { formatAmount, formatCents, shareCents } from "./amounts.js";
+  import { expenseFilters } from "./filters.js";
 
   let { data, form } = $props();
-  let { households, householdId, members, actingMemberId, expenses, householdError, membersError, expensesError } = $derived(data);
+  let { households, householdId, members, actingMemberId, expenses, filter, pagination, householdTotals, memberTotals,
+    householdError, membersError, expensesError } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
   let eligibleMembers = $derived(data.membership ? members.filter(({ active }) => active) : members);
   let actingMemberName = $derived(data.membership?.memberName ?? memberNames.get(actingMemberId));
@@ -19,62 +22,15 @@
   });
   let submitting = $state(false);
 
-  const filters = [
-    { id: "all", label: "All", empty: "This household has no recorded expenses yet." },
-    { id: "my-debts", label: "My debts", empty: "You have no open shares to pay." },
-    { id: "owed-to-me", label: "Owed to me", empty: "No open shares are owed to you." },
-    { id: "incomplete", label: "Incomplete", empty: "There are no expenses with open shares." },
-    { id: "completed", label: "Completed", empty: "There are no fully paid expenses." },
-  ];
-
-  let activeFilter = $derived(filters.find(({ id }) => id === page.url.searchParams.get("filter")) ?? filters[0]);
+  let activeFilter = $derived(expenseFilters.find(({ id }) => id === filter));
   let personalFilter = $derived(activeFilter.id === "my-debts" || activeFilter.id === "owed-to-me");
-  let actionQuery = $derived(`${financesQuery(activeFilter.id)}&`);
-  let sharesUnavailable = $derived(expenses.some((expense) => expense.sharesError));
-  let sharesAccessError = $derived(expenses.find((expense) => expense.sharesAccessError)?.sharesAccessError);
-  let totalsUnavailable = $derived(Boolean(expensesError) || sharesUnavailable);
+  let actionQuery = $derived(`${financesQuery(activeFilter.id, (pagination?.number ?? 0) + 1)}&`);
 
-  let visibleExpenses = $derived.by(() => {
-    switch (activeFilter.id) {
-      case "my-debts":
-      case "owed-to-me": {
-        if (!actingMemberId) return [];
-        const isCreditorView = activeFilter.id === "owed-to-me";
-
-        return expenses.flatMap((expense) => {
-          if (isCreditorView && expense.createdByMemberId !== actingMemberId) return [];
-          const shares = expense.shares.filter((share) => share.status === "OPEN"
-            && (isCreditorView ? share.memberId !== actingMemberId : share.memberId === actingMemberId));
-          return shares.length ? [{ ...expense, shares }] : [];
-        });
-      }
-      case "incomplete":
-        return expenses.filter(({ shares }) => shares.some(({ status }) => status === "OPEN"));
-      case "completed":
-        return expenses.filter(({ shares }) => shares.length > 0 && shares.every(({ status }) => status === "PAID"));
-      default:
-        return expenses;
-    }
-  });
-
-  let totals = $derived.by(() => {
-    const household = { OPEN: 0n, PAID: 0n };
-    const member = { OPEN: 0n, PAID: 0n };
-    for (const { shares } of expenses) {
-      for (const share of shares) {
-        if (!Object.hasOwn(household, share.status)) continue;
-        const cents = shareCents(share.amountShare);
-        household[share.status] += cents;
-        if (share.memberId === actingMemberId) member[share.status] += cents;
-      }
-    }
-    return { household, member };
-  });
-
-  function financesQuery(filter) {
+  function financesQuery(filter, pageNumber = 1) {
     const params = new URLSearchParams({ householdId });
     if (!data.membership && actingMemberId) params.set("actingMemberId", actingMemberId);
     if (filter !== "all") params.set("filter", filter);
+    if (pageNumber > 1) params.set("pageNumber", pageNumber);
     return `?${params}`;
   }
 
@@ -101,7 +57,7 @@
       <div class="col-6">
         <dl class="card card-body h-100 mb-0">
           <dt><span class="badge {status === 'PAID' ? 'text-bg-success' : 'text-bg-warning'}">{status}</span></dt>
-          <dd class="fs-4 text-break mb-0 mt-1">{formatCents(amounts[status])}</dd>
+          <dd class="fs-4 text-break mb-0 mt-1">{formatCents(BigInt(status === "OPEN" ? amounts.openCents : amounts.paidCents))}</dd>
         </dl>
       </div>
     {/each}
@@ -169,10 +125,10 @@
     <div class="row g-4 mb-4">
       <section class="col-lg-6" aria-labelledby="share-totals">
         <h2 class="h5 mb-3" id="share-totals">Total expenses of our household</h2>
-        {#if totalsUnavailable}
+        {#if !householdTotals}
           <p class="text-body-secondary">Totals are unavailable until all expense shares can be loaded.</p>
         {:else}
-          {@render totalCards(totals.household)}
+          {@render totalCards(householdTotals)}
         {/if}
       </section>
 
@@ -180,10 +136,10 @@
         <h2 class="h5 text-break mb-3" id="member-share-totals">Member expense totals{actingMemberName ? ` for ${actingMemberName}` : ""}</h2>
         {#if !actingMemberId}
           <p class="text-body-secondary">Select an acting member to view their own shares.</p>
-        {:else if totalsUnavailable}
+        {:else if !memberTotals}
           <p class="text-body-secondary">Member totals are unavailable until all expense shares can be loaded.</p>
         {:else}
-          {@render totalCards(totals.member)}
+          {@render totalCards(memberTotals)}
         {/if}
       </section>
     </div>
@@ -202,7 +158,7 @@
 
     <h2 class="h5 mb-3">Household expenses</h2>
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Filter household expenses" data-sveltekit-reset="false">
-      {#each filters as filter (filter.id)}
+      {#each expenseFilters as filter (filter.id)}
         <a class="btn btn-sm {activeFilter.id === filter.id ? 'btn-roomies' : 'btn-outline-secondary'}"
           href={financesQuery(filter.id)} aria-current={activeFilter.id === filter.id ? "true" : undefined}>{filter.label}</a>
       {/each}
@@ -213,14 +169,11 @@
     {:else if personalFilter && !actingMemberId}
       <p class="text-body-secondary">Select an acting member to use this filter.</p>
     {:else}
-      {#if activeFilter.id !== "all" && sharesUnavailable}
-        <p class="alert alert-warning" role="alert">{sharesAccessError ?? "Some expense shares could not be loaded."} The filtered list may be incomplete.</p>
-      {/if}
-      {#if visibleExpenses.length === 0 && !sharesUnavailable}
+      {#if expenses.length === 0}
         <p class="text-body-secondary">{activeFilter.empty}</p>
       {/if}
       <div class="d-grid gap-3">
-        {#each visibleExpenses as expense (expense.id)}
+        {#each expenses as expense (expense.id)}
           <article class="card card-body">
             <div class="d-flex flex-wrap align-items-baseline justify-content-between column-gap-3 mb-2">
               <h3 class="h6 text-break mb-0">{expense.title}</h3>
@@ -237,9 +190,7 @@
             {#if expense.notes?.trim()}<p class="text-break mt-2 mb-0">{expense.notes}</p>{/if}
 
             <h4 class="small fw-semibold mt-3 mb-2">Expense shares</h4>
-            {#if expense.sharesError}
-              <p class="text-body-secondary mb-0" role="status">{expense.sharesAccessError ?? "Could not load shares for this expense."}</p>
-            {:else if expense.shares.length === 0}
+            {#if expense.shares.length === 0}
               <p class="text-body-secondary mb-0">No shares are recorded for this expense.</p>
             {:else}
               <ul class="list-group list-group-flush border-top">
@@ -270,6 +221,7 @@
           </article>
         {/each}
       </div>
+      <ListPagination {pagination} label="Expense pages" hrefFor={(number) => financesQuery(activeFilter.id, number)} />
     {/if}
   {/if}
 </div>

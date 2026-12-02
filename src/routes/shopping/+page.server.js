@@ -1,13 +1,17 @@
 import { fail } from "@sveltejs/kit";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
+import { keepPageInRange, requestedPage } from "#lib/server/list-pagination.js";
 import { shoppingPointOptions } from "#lib/points.js";
 
-async function loadShoppingItems(api, householdId, status) {
-  const { data } = await api.get("/api/shopping-items", {
-    params: { householdId, status },
+async function loadShoppingPage(api, householdId, status, pageNumber) {
+  const { data } = await api.get("/api/shopping-items/paged", {
+    params: { householdId, status, pageNumber },
   });
-  return data.filter((item) => item.householdId === householdId && (!status || item.status === status));
+  return {
+    items: data.content.filter((item) => item.householdId === householdId && item.status === status),
+    pagination: { number: data.number, totalPages: data.totalPages },
+  };
 }
 
 async function loadBuyers(api, householdId) {
@@ -25,7 +29,7 @@ export async function load(event) {
   const api = createApiClient(event);
   const requestedHouseholdId = selectedHouseholdId(event);
   const status = url.searchParams.get("status") === "BOUGHT" ? "BOUGHT" : "OPEN";
-  const result = { households: [], householdId: "", status, items: [], buyers: [], error: "", buyerError: "" };
+  const result = { households: [], householdId: "", status, items: [], pagination: null, buyers: [], error: "", buyerError: "" };
 
   try {
     result.households = await loadHouseholds(api, event.locals.householdContext);
@@ -43,12 +47,16 @@ export async function load(event) {
 
   result.householdId = requestedHouseholdId;
 
-  const [items, buyers] = await Promise.allSettled([
-    loadShoppingItems(api, result.householdId, status),
+  const [shoppingPage, buyers] = await Promise.allSettled([
+    loadShoppingPage(api, result.householdId, status, requestedPage(url)),
     status === "BOUGHT" || event.locals.session.environment === "DEMO" ? loadBuyers(api, result.householdId) : [],
   ]);
-  if (items.status === "fulfilled") result.items = items.value;
-  else result.error = apiErrorMessage(items.reason, "Could not load shopping items for this household. Please try again.");
+  if (shoppingPage.status === "fulfilled") {
+    keepPageInRange(url, shoppingPage.value.pagination);
+    Object.assign(result, shoppingPage.value);
+  } else {
+    result.error = apiErrorMessage(shoppingPage.reason, "Could not load shopping items for this household. Please try again.");
+  }
   if (buyers.status === "fulfilled") result.buyers = buyers.value;
   else result.buyerError = apiErrorMessage(buyers.reason, "Could not load buyers for this household.");
   return result;
@@ -114,9 +122,8 @@ export const actions = {
     const unavailable = "This item is no longer available in the selected household.";
     const alreadyBought = "Only open items can be marked as bought. Refresh the list to see its current status.";
     try {
-      const items = await loadShoppingItems(api, householdId);
-      const item = items.find((candidate) => candidate.id === itemId);
-      if (!item) {
+      const { data: item } = await api.get(`/api/shopping-items/${encodeURIComponent(itemId)}`);
+      if (item.householdId !== householdId) {
         return fail(404, { householdId, error: unavailable });
       }
       if (item.status === "BOUGHT") return fail(409, { householdId, error: alreadyBought });
