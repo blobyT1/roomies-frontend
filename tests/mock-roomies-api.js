@@ -10,8 +10,24 @@ const members = [
 const chores = [
   { id: "chore-1", householdId, title: "Take out recycling", points: 2, deadline: "2026-11-28", status: "OPEN" },
   { id: "chore-2", householdId, title: "Sweep the kitchen", points: 2, deadline: "2026-11-29", status: "ASSIGNED", assignedMemberId: "member-1", rotationId: "rotation-1" },
+  { id: "chore-3", householdId, title: "Water the plants", points: 1, deadline: "2026-11-30", status: "ASSIGNED", assignedMemberId: "member-2" },
+  ...["Tidy common room", "Wipe dining table", "Empty the bins", "Clean bathroom", "Wash windows"].map((title, index) => ({
+    id: `chore-open-${index + 1}`, householdId, title, points: 3, deadline: `2026-12-0${index + 1}`, status: "OPEN",
+  })),
 ];
 const expense = { id: expenseId, title: "Shared groceries", amount: 10, date: "2026-11-21", deadline: "2026-12-01", createdByMemberId: "member-2" };
+const share = { id: "share-1", expenseId, memberId: "member-1", amountShare: 10, status: "OPEN" };
+const item = { id: "item-1", householdId, name: "Test milk", status: "OPEN", points: 1 };
+
+function pageOf(content, pageNumber = 1, pageSize = 5) {
+  const number = Number(pageNumber) - 1;
+  const size = Number(pageSize);
+  const totalPages = Math.ceil(content.length / size);
+  return {
+    content: content.slice(number * size, (number + 1) * size), number, size, totalPages,
+    totalElements: content.length, first: number === 0, last: number + 1 >= totalPages,
+  };
+}
 
 const getResponses = {
   "/api/households": () => [household],
@@ -22,17 +38,28 @@ const getResponses = {
     householdId, month, memberId, chorePoints: 0, shoppingPoints: 0, reliabilityPoints: 0, totalScore: 0, entries: [],
   }),
   "/api/chores": ({ status }) => chores.filter((chore) => !status || status === chore.status),
-  "/api/chores/chore-2": () => chores[1],
+  "/api/chores/paged": ({ householdId, status, assignedMemberId, pageNumber, pageSize }) => {
+    const matching = chores.filter((chore) => chore.householdId === householdId && (!status || chore.status === status)
+      && (!assignedMemberId || chore.assignedMemberId === assignedMemberId));
+    return pageOf(matching, pageNumber, pageSize);
+  },
+  ...Object.fromEntries(chores.map((chore) => [`/api/chores/${chore.id}`, () => chore])),
   "/api/chore-rotations": () => [{
     id: "rotation-1", householdId, title: "Kitchen rotation", weekday: "SUNDAY", points: 2,
     orderedMemberIds: members.map(({ id }) => id), nextMemberIndex: 0, nextDueDate: "2026-11-29",
     currentChoreId: "chore-2", active: true,
   }],
-  "/api/shopping-items": ({ status }) => !status || status === "OPEN"
-    ? [{ id: "item-1", householdId, name: "Test milk", status: "OPEN", points: 1 }] : [],
+  "/api/shopping-items": ({ status }) => !status || status === "OPEN" ? [item] : [],
+  "/api/shopping-items/paged": ({ status, pageNumber }) => pageOf(status === "BOUGHT" ? [] : [item], pageNumber),
+  "/api/shopping-items/item-1": () => item,
   "/api/expenses": ({ createdByMemberId }) => createdByMemberId === expense.createdByMemberId ? [expense] : [],
   "/api/expenses/expense-1": () => expense,
-  "/api/expense-shares": () => [{ id: "share-1", expenseId, memberId: "member-1", amountShare: 10, status: "OPEN" }],
+  "/api/expenses/paged": ({ memberId, actingMemberId, pageNumber }) => ({
+    page: pageOf([{ expense, shares: [share] }], pageNumber),
+    householdTotals: { openCents: "1000", paidCents: "0" },
+    memberTotals: { openCents: (memberId ?? actingMemberId) === share.memberId ? "1000" : "0", paidCents: "0" },
+  }),
+  "/api/expense-shares": () => [share],
 };
 
 const mutationResponses = {
@@ -70,7 +97,7 @@ export function createMockRoomiesApi(tokens, { real = false } = {}) {
     requests.push(call);
 
     const key = `${method} ${path}`;
-    const query = real && key === "GET /api/roomie-scores/breakdown"
+    const query = real && (key === "GET /api/roomie-scores/breakdown" || key === "GET /api/expenses/paged")
       ? { ...params, memberId: memberships.get(headers.authorization)?.find((row) => row.householdId === params.householdId)?.memberId }
       : params;
     const failure = acceptedHeaders.has(headers.authorization) ? failures.get(key) : 401;

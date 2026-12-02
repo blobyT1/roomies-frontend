@@ -84,6 +84,9 @@
             {#if page.route.id === "/roomie-score" && page.url.searchParams.has("month")}
               <input type="hidden" name="month" value={page.url.searchParams.get("month")} />
             {/if}
+            {#if page.route.id === "/chores" && page.url.searchParams.has("status")}
+              <input type="hidden" name="status" value={page.url.searchParams.get("status")} />
+            {/if}
             <label class="visually-hidden" for="active-household">Active household</label>
             <select class="form-select form-select-sm w-auto" id="active-household" name="householdId"
               value={data.membership.householdId} onchange={(event) => event.currentTarget.form.requestSubmit()}>

@@ -348,9 +348,9 @@ test("every page loads its API data with the current session's token", async () 
   const demoStartCount = demoBackend.requests.length;
   const cases = [
     ["/?householdId=household-1&memberId=member-1", /Shared groceries/, ["/api/members", "/api/chores", "/api/shopping-items", "/api/expense-shares", "/api/expenses/expense-1", "/api/roomie-scores", "/api/roomie-scores"]],
-    ["/chores?householdId=household-1&status=OPEN", /Sweep the kitchen/, ["/api/members", "/api/chores", "/api/chore-rotations", "/api/chores/chore-2"]],
-    ["/shopping?householdId=household-1", /Test milk/, ["/api/shopping-items"]],
-    ["/finances?householdId=household-1", /Shared groceries/, ["/api/members", "/api/expenses", "/api/expenses", "/api/expense-shares"]],
+    ["/chores?householdId=household-1&status=OPEN", /Sweep the kitchen/, ["/api/members", "/api/chores/paged", "/api/chore-rotations", "/api/chores/chore-2"]],
+    ["/shopping?householdId=household-1", /Test milk/, ["/api/shopping-items/paged"]],
+    ["/finances?householdId=household-1", /Shared groceries/, ["/api/members", "/api/expenses/paged"]],
     ["/members?householdId=household-1", /Test Member/, ["/api/members"]],
     ["/household?householdId=household-1", /Test Household/, ["/api/households/household-1"]],
     ["/roomie-score?householdId=household-1", /Meine Punkteabrechnung/, ["/api/chores", "/api/roomie-scores", "/api/roomie-scores/breakdown", "/api/roomie-scores/breakdown"]],
@@ -383,12 +383,274 @@ test("concurrent requests keep different users' API tokens isolated", async () =
   const households = requests.filter(({ path }) => path === "/api/onboarding/memberships");
   assert.deepEqual(households.map(({ authorization }) => authorization).sort(),
     [`Bearer ${apiToken}`, `Bearer ${secondApiToken}`].sort());
-  const itemCalls = requests.filter(({ path }) => path === "/api/shopping-items");
+  const itemCalls = requests.filter(({ path }) => path === "/api/shopping-items/paged");
   assert.equal(requests.length, 5);
   assert.equal(itemCalls.length, 2);
   assert.deepEqual(Object.fromEntries(itemCalls.map(({ params, authorization }) => [params.status, authorization])), {
     OPEN: `Bearer ${apiToken}`, BOUGHT: `Bearer ${secondApiToken}`,
   });
+});
+
+test("Shopping List page links preserve the Bought filter and recover from an empty last page", async (context) => {
+  const browser = await signedInBrowser();
+  const endpoint = "/api/shopping-items/paged";
+  mockBackendResponse(context, `GET ${endpoint}`, ({ params }) => {
+    assert.equal(params.status, "BOUGHT");
+    const number = Number(params.pageNumber) - 1;
+    const items = Array.from({ length: 6 }, (_, index) => ({
+      id: `bought-${index + 1}`, householdId: "household-1", status: "BOUGHT", name: `Bought item ${index + 1}`,
+    }));
+    return [200, { content: items.slice(number * 5, (number + 1) * 5), totalPages: 2, number }];
+  });
+
+  const path = "/shopping?householdId=household-1&status=BOUGHT";
+  const first = await (await browser.request(path)).text();
+  assert.match(first, /Page 1 of 2/);
+  assert.match(first, /Bought item 5/);
+  assert.doesNotMatch(first, /Bought item 6/);
+  assert.match(first, /status=BOUGHT&(?:amp;)?pageNumber=2/);
+  const second = await (await browser.request(`${path}&pageNumber=2`)).text();
+  assert.match(second, /Page 2 of 2/);
+  assert.match(second, /Bought item 6/);
+  assert.doesNotMatch(second, /Bought item 5/);
+  assert.equal(redirectLocation(await browser.request(`${path}&pageNumber=3`)), `${path}&pageNumber=2`);
+});
+
+test("Finances keeps its filters, payment actions and household totals across pages", async (context) => {
+  const browser = await signedInBrowser();
+  mockBackendResponse(context, "GET /api/expenses/paged", ({ params }) => {
+    assert.equal(params.filter, "my-debts");
+    assert.equal(params.actingMemberId, undefined);
+    const number = Number(params.pageNumber) - 1;
+    const id = `expense-page-${number + 1}`;
+    return [200, {
+      page: { number, totalPages: 2, content: [{
+        expense: { id, title: `Debt on page ${number + 1}`, amount: 12, date: "2026-11-21", createdByMemberId: "member-2" },
+        shares: [{ id: "share-own", expenseId: id, memberId: "member-1", status: "OPEN", amountShare: 12 }],
+      }] },
+      householdTotals: { openCents: "12345", paidCents: "4200" },
+      memberTotals: { openCents: "2400", paidCents: "0" },
+    }];
+  });
+  const path = "/finances?householdId=household-1&filter=my-debts";
+  const first = await (await browser.request(path)).text();
+  assert.match(first, /Debt on page 1/);
+  assert.match(first, /filter=my-debts&(?:amp;)?pageNumber=2/);
+  const second = await (await browser.request(`${path}&pageNumber=2`)).text();
+  assert.match(second, /Debt on page 2/);
+  assert.match(second, /pageNumber=2&(?:amp;)?\/confirmPayment/);
+  for (const page of [first, second]) {
+    assert.match(page, /CHF 123\.45/);
+    assert.match(page, /CHF 24\.00/);
+  }
+});
+
+const chorePagePath = "/api/chores/paged";
+
+function choreList(html) {
+  return html.match(/<ul[^>]*aria-label="Household chores"[^>]*>[\s\S]*?<\/ul>/)?.[0] ?? "";
+}
+
+test("Chore pagination sends status filters and keeps rotation details outside the selected page", async () => {
+  const browser = await signedInBrowser();
+  const path = `/chores?${householdQuery}&status=OPEN`;
+  const start = backend.requests.length;
+  const first = await (await browser.request(path)).text();
+  assert.match(first, /Page 1 of 2/);
+  assert.match(choreList(first), /Take out recycling/);
+  assert.match(choreList(first), /Clean bathroom/);
+  assert.doesNotMatch(choreList(first), /Wash windows|Sweep the kitchen/);
+  assert.match(first, /Current occurrence<\/span>[\s\S]*Sweep the kitchen/);
+  assert.match(first, /href="\?householdId=household-1&amp;status=OPEN&amp;pageNumber=2" rel="next"/);
+  const requests = assertApiRequests(start, apiToken, [
+    membershipEndpoint, "GET /api/members", `GET ${chorePagePath}`, "GET /api/chore-rotations", "GET /api/chores/chore-2",
+  ]);
+  assert.deepEqual(requests.find(({ path }) => path === chorePagePath).params, {
+    householdId: "household-1", status: "OPEN", pageNumber: "1",
+  });
+
+  const second = await (await browser.request(`${path}&pageNumber=2`)).text();
+  assert.match(second, /Page 2 of 2/);
+  assert.match(choreList(second), /Wash windows/);
+  assert.doesNotMatch(choreList(second), /Take out recycling|Clean bathroom/);
+  assert.equal(choreList(first).match(/<li\b/g)?.length, 5);
+  assert.equal(choreList(second).match(/<li\b/g)?.length, 1);
+  assert.match(second, /status=OPEN&amp;pageNumber=2&amp;\/assignToMe/);
+  assert.match(second, /status=OPEN&amp;pageNumber=2&amp;\/createChore/);
+  assert.match(second, /href="\?householdId=household-1&amp;status=ASSIGNED">ASSIGNED/);
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === chorePagePath).params, {
+    householdId: "household-1", status: "OPEN", pageNumber: "2",
+  });
+
+  for (const [status, expected] of [["", /Take out recycling/], ["ASSIGNED", /Water the plants/], ["DONE", /No chores match this status/]]) {
+    const query = status ? `&status=${status}` : "";
+    assert.match(await (await browser.request(`/chores?${householdQuery}${query}`)).text(), expected);
+    const params = backend.requests.findLast(({ path }) => path === chorePagePath).params;
+    assert.deepEqual(params, { householdId: "household-1", pageNumber: "1", ...(status ? { status } : {}) });
+  }
+
+  assert.equal(redirectLocation(await browser.request(`${path}&pageNumber=3`)), `${path}&pageNumber=2`);
+  assert.equal(redirectLocation(await browser.request(`/chores?${householdQuery}&status=DONE&pageNumber=2`)),
+    `/chores?${householdQuery}&status=DONE`);
+  assert.match(await (await browser.request(`${path}&pageNumber=-5`)).text(), /Page 1 of 2/);
+  assert.equal(backend.requests.findLast(({ path }) => path === chorePagePath).params.pageNumber, "1");
+});
+
+test("Personal chore pages use the REAL membership or a validated DEMO acting member", async () => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo({ accessToken: secondApiToken });
+  const path = `/chores?${householdQuery}&status=MINE`;
+  const realPage = choreList(await (await real.request(`${path}&actingMemberId=member-2&assignedMemberId=member-2`)).text());
+  assert.match(realPage, /Sweep the kitchen/);
+  assert.doesNotMatch(realPage, /Water the plants|Assign to me/);
+  assert.match(realPage, /\/completeChore/);
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === chorePagePath).params, {
+    householdId: "household-1", status: "ASSIGNED", assignedMemberId: "member-1", pageNumber: "1",
+  });
+
+  const demoPage = choreList(await (await demo.request(`${path}&actingMemberId=member-2`)).text());
+  assert.match(demoPage, /Water the plants/);
+  assert.doesNotMatch(demoPage, /Sweep the kitchen/);
+  assert.deepEqual(demoBackend.requests.findLast(({ path }) => path === chorePagePath).params, {
+    householdId: "household-1", status: "ASSIGNED", assignedMemberId: "member-2", pageNumber: "1",
+  });
+
+  const start = demoBackend.requests.length;
+  for (const query of ["", "&actingMemberId=other-household-member"]) {
+    const page = await (await demo.request(path + query)).text();
+    assert.match(page, /Select an acting member to view their assigned chores/);
+    assert.equal(choreList(page), "");
+  }
+  assert.ok(demoBackend.requests.slice(start).every(({ path }) => path !== chorePagePath));
+});
+
+test("Chore household and DEMO acting-member selectors reset the page and page links retain context", async (context) => {
+  const extra = { householdId: "household-2", householdName: "Second Household", memberId: "second-roomie", memberName: "Second Roomie", role: "MEMBER" };
+  isolateMemberships(context, apiToken, [...backend.memberships.get(`Bearer ${apiToken}`), extra]);
+  mockBackendResponse(context, "GET /api/households", () => [200, [
+    { id: "household-1", name: "Test Household" }, { id: "household-2", name: "Second Household" },
+  ]], demoBackend);
+  const real = await signedInBrowser();
+  const demo = await signedInDemo();
+  const path = `/chores?${householdQuery}&status=OPEN`;
+  const selectorForm = (html, id) => html.match(/<form\b[\s\S]*?<\/form>/g)?.find((form) => form.includes(`id="${id}"`)) ?? "";
+  const realPage = await (await real.request(`${path}&pageNumber=2`)).text();
+  const realHousehold = selectorForm(realPage, "active-household");
+  assert.match(realHousehold, /name="status" value="OPEN"/);
+  assert.doesNotMatch(realHousehold, /name="pageNumber"/);
+  await real.request("/chores?householdId=household-2&status=OPEN");
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === chorePagePath).params, {
+    householdId: "household-2", status: "OPEN", pageNumber: "1",
+  });
+
+  const demoPath = `${path}&actingMemberId=member-1`;
+  const demoFirst = await (await demo.request(demoPath)).text();
+  assert.match(demoFirst, /href="\?householdId=household-1&amp;status=OPEN&amp;actingMemberId=member-1&amp;pageNumber=2" rel="next"/);
+  const demoSecond = await (await demo.request(`${demoPath}&pageNumber=2`)).text();
+  assert.match(demoSecond, /Page 2 of 2/);
+  assert.match(demoSecond, /href="\?householdId=household-1&amp;status=OPEN&amp;actingMemberId=member-1" rel="prev"/);
+  for (const id of ["household", "acting-member"]) {
+    const form = selectorForm(demoSecond, id);
+    assert.match(form, /name="status" value="OPEN"/);
+    assert.doesNotMatch(form, /name="pageNumber"/);
+  }
+  assert.doesNotMatch(selectorForm(demoSecond, "household"), /name="actingMemberId"/);
+  await demo.request(`${path}&actingMemberId=member-2`);
+  assert.equal(demoBackend.requests.findLast(({ path }) => path === chorePagePath).params.pageNumber, "1");
+  await demo.request("/chores?householdId=household-2&status=OPEN");
+  assert.deepEqual(demoBackend.requests.findLast(({ path }) => path === chorePagePath).params, {
+    householdId: "household-2", status: "OPEN", pageNumber: "1",
+  });
+});
+
+test("Assign to me uses the verified REAL actor or selected DEMO actor and keeps manual assignment", async () => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo({ accessToken: secondApiToken });
+  const path = `/chores?${householdQuery}&status=OPEN`;
+  const realPage = choreList(await (await real.request(path)).text());
+  assert.match(realPage, /Assign to me: Take out recycling/);
+  assert.match(realPage, /name="memberId"/);
+  const demoPage = choreList(await (await demo.request(path)).text());
+  assert.doesNotMatch(demoPage, /Assign to me/);
+  assert.match(demoPage, /name="memberId"/);
+  const selectedDemoPage = choreList(await (await demo.request(`${path}&actingMemberId=member-2`)).text());
+  assert.match(selectedDemoPage, /Assign to me: Take out recycling/);
+
+  const target = "/api/chores/chore-1";
+  for (const [browser, api, token, extra, actor] of [
+    [real, backend, apiToken, [membershipEndpoint], "member-1"],
+    [demo, demoBackend, secondApiToken, [], "member-2"],
+  ]) {
+    const start = api.requests.length;
+    const response = await submit(browser, `${path}&actingMemberId=member-2&/assignToMe`, { choreId: "chore-1", memberId: "untrusted" });
+    const result = await response.json();
+    assert.equal(result.type, "success");
+    assert.match(result.data, /Chore assigned to you/);
+    const requests = assertApiRequests(start, token, [...extra, `GET ${target}`, "GET /api/members", `PUT ${target}/assign`], api);
+    const mutation = requests.find(({ method }) => method === "PUT");
+    assert.deepEqual(mutation.params, { memberId: actor });
+    assert.equal(mutation.body, null);
+  }
+});
+
+test("Ineligible self-assignment and completion are refused before the mutation", async (context) => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo();
+  const path = `/chores?${householdQuery}`;
+  mockBackendResponse(context, "GET /api/chores/foreign", () => [200, {
+    id: "foreign", householdId: "household-2", status: "OPEN",
+  }], demoBackend);
+  mockBackendResponse(context, "GET /api/chores/open-recurring", () => [200, {
+    id: "open-recurring", householdId: "household-1", status: "OPEN", rotationId: "rotation-1",
+  }], demoBackend);
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+  for (const [browser, query, choreId, status, message] of [
+    [demo, "", "chore-1", 400, /Select an acting member/],
+    [demo, "&actingMemberId=foreign", "chore-1", 404, /unavailable/],
+    [demo, "&actingMemberId=member-1", "foreign", 404, /unavailable/],
+    [demo, "&actingMemberId=member-1", "open-recurring", 400, /assigned by their rotation/],
+    [real, "", "chore-3", 400, /Only open chores can be assigned/],
+    [real, "", "unknown", 404, /unavailable/],
+  ]) {
+    const result = await (await submit(browser, `${path}${query}&/assignToMe`, { choreId })).json();
+    assert.equal(result.type, "failure");
+    assert.equal(result.status, status);
+    assert.match(result.data, message);
+  }
+  const completion = await (await submit(demo, `${path}&actingMemberId=member-2&/completeChore`, { choreId: "chore-2" })).json();
+  assert.equal(completion.status, 400);
+  assert.match(completion.data, /complete a chore assigned to you/);
+  assert.ok(backend.requests.slice(realStart).every(({ method }) => method === "GET"));
+  assert.ok(demoBackend.requests.slice(demoStart).every(({ method }) => method === "GET"));
+});
+
+test("Self-assignment moves an emptied filtered page to the last valid page", async (context) => {
+  const browser = await signedInBrowser();
+  const path = `/chores?${householdQuery}&status=OPEN`;
+  let assigned = false;
+  mockBackendResponse(context, "PUT /api/chores/chore-open-5/assign", () => {
+    assigned = true;
+    return [200, {}];
+  });
+  mockBackendResponse(context, `GET ${chorePagePath}`, ({ params }) => {
+    if (!assigned) return null;
+    const number = Number(params.pageNumber) - 1;
+    const content = number === 0 ? Array.from({ length: 5 }, (_, i) => ({
+      id: `remaining-${i}`, title: `Remaining chore ${i + 1}`, status: "OPEN",
+      householdId: "household-1", points: 1, deadline: "2026-12-06",
+    })) : [];
+    return [200, { content, number, size: 5, totalPages: 1, totalElements: 5, first: number === 0, last: true }];
+  });
+  const second = `${path}&pageNumber=2`;
+  assert.match(choreList(await (await browser.request(second)).text()), /Wash windows/);
+  const response = await submitPage(browser, `${second}&/assignToMe`, { choreId: "chore-open-5" });
+  assert.equal(assigned, true);
+  assert.equal(redirectLocation(response), path);
+  const first = await (await browser.request(path)).text();
+  assert.match(first, /Page 1 of 1/);
+  assert.match(choreList(first), /Remaining chore 5/);
+  assert.doesNotMatch(choreList(first), /Wash windows/);
 });
 
 test("all existing Demo form actions authenticate their API calls and preserve request parameters", async () => {
@@ -399,13 +661,13 @@ test("all existing Demo form actions authenticate their API calls and preserve r
     ["/household?/createHousehold", { name: "Test WG", address: "Street 1", place: "Winterthur" }, "POST /api/households", []],
     [`/members?${household}&/createMember`, { name: "New member", email: "new@example.test" }, "POST /api/members", []],
     [`/shopping?${household}&/createItem`, { name: "Coffee", points: "1" }, "POST /api/shopping-items", []],
-    [`/shopping?${household}&/buyItem`, { itemId: "item-1" }, "PUT /api/shopping-items/item-1/buy", ["/api/shopping-items"]],
+    [`/shopping?${household}&/buyItem`, { itemId: "item-1" }, "PUT /api/shopping-items/item-1/buy", ["/api/shopping-items/item-1"]],
     [`/chores?${household}&/createChore`, { title: "One time", points: "3", deadline: "2026-12-01" }, "POST /api/chores", []],
     [`/chores?${household}&/createChore`, [["title", "Weekly"], ["points", "5"], ["recurrence", "weekly"], ["weekday", "SUNDAY"], ["memberIds", "member-2"], ["memberIds", "member-1"]], "POST /api/chore-rotations", ["/api/members"]],
-    [`/chores?${household}&/assignChore`, { choreId: "chore-1", memberId: "member-2" }, "PUT /api/chores/chore-1/assign", ["/api/chores", "/api/members"]],
-    [`/chores?${acting}&/completeChore`, { choreId: "chore-2" }, "PUT /api/chores/chore-2/complete", ["/api/chores", "/api/members"]],
+    [`/chores?${household}&/assignChore`, { choreId: "chore-1", memberId: "member-2" }, "PUT /api/chores/chore-1/assign", ["/api/chores/chore-1", "/api/members"]],
+    [`/chores?${acting}&/completeChore`, { choreId: "chore-2" }, "PUT /api/chores/chore-2/complete", ["/api/chores/chore-2", "/api/members"]],
     [`/finances?${acting}&/createExpense`, { title: "Coffee", amount: "12.50", date: "2026-11-29", createdByMemberId: "member-2", memberIds: "member-1" }, "POST /api/expenses", ["/api/members"]],
-    [`/finances?${acting}&/confirmPayment`, { expenseId: "expense-1", shareId: "share-1" }, "PUT /api/expense-shares/share-1/pay", ["/api/members", "/api/expenses", "/api/expenses", "/api/expense-shares"]],
+    [`/finances?${acting}&/confirmPayment`, { expenseId: "expense-1", shareId: "share-1" }, "PUT /api/expense-shares/share-1/pay", ["/api/members", "/api/expenses/expense-1", "/api/expense-shares"]],
   ];
   const start = demoBackend.requests.length;
   for (const [path, fields, mutation, reads] of cases) {
@@ -432,12 +694,16 @@ test("401 and 403 produce distinct load and form messages without exposing backe
   const browser = await signedInBrowser();
   const path = "/shopping?householdId=household-1";
   for (const [status, message] of [[401, /Log out and sign in again/], [403, /You do not have permission/]]) {
-    backend.failures.set("GET /api/shopping-items", status);
+    backend.failures.set("GET /api/shopping-items/paged", status);
+    backend.failures.set("GET /api/expenses/paged", status);
     backend.failures.set("POST /api/shopping-items", status);
     try {
       const html = await (await browser.request(path)).text();
       assert.match(html, message);
       assert.doesNotMatch(html, /Private backend diagnostic|test-api-token/);
+      const finances = await (await browser.request("/finances?householdId=household-1")).text();
+      assert.match(finances, message);
+      assert.doesNotMatch(finances, /Private backend diagnostic|test-api-token|Shared groceries/);
       const action = await (await submit(browser, `${path}&/createItem`, { name: "Coffee", points: "1" })).json();
       assert.equal(action.type, "failure");
       assert.equal(action.status, status);
@@ -462,10 +728,6 @@ test("failed detail requests show authorization messages alongside available dat
     assert.match(chores, /Kitchen rotation/);
     assert.match(chores, /Log out and sign in again/);
 
-    backend.failures.set("GET /api/expense-shares", 403);
-    const finances = await (await browser.request("/finances?householdId=household-1")).text();
-    assert.match(finances, /Shared groceries/);
-    assert.match(finances, /You do not have permission/);
   } finally {
     backend.failures.clear();
   }
@@ -572,8 +834,8 @@ test("Demo callback retains the selected environment and routes calls exclusivel
   assert.equal((await (await submit(browser, `${shoppingPath}&/createItem`, { name: "Coffee", points: "1" })).json()).type, "success");
   assert.equal((await (await submit(browser, `${shoppingPath}&/buyItem`, { itemId: "item-1" })).json()).type, "success");
   assertApiRequests(demoStart, secondApiToken, [
-    "GET /api/households", "GET /api/households", "GET /api/shopping-items", "GET /api/members",
-    "POST /api/shopping-items", "GET /api/shopping-items", "PUT /api/shopping-items/item-1/buy",
+    "GET /api/households", "GET /api/households", "GET /api/shopping-items/paged", "GET /api/members",
+    "POST /api/shopping-items", "GET /api/shopping-items/item-1", "PUT /api/shopping-items/item-1/buy",
   ], demoBackend);
   assert.equal(backend.requests.length, realStart);
 
@@ -599,8 +861,8 @@ test("concurrent Real and Demo sessions keep their environment and Bearer token 
     demo.request("/shopping?householdId=household-1&environment=REAL"),
   ]);
   for (const result of results) assert.match(await result.text(), /Test milk/);
-  const paths = ["GET /api/households", "GET /api/shopping-items", "GET /api/members"];
-  assertApiRequests(realStart, apiToken, ["GET /api/onboarding/memberships", "GET /api/shopping-items"]);
+  const paths = ["GET /api/households", "GET /api/shopping-items/paged", "GET /api/members"];
+  assertApiRequests(realStart, apiToken, ["GET /api/onboarding/memberships", "GET /api/shopping-items/paged"]);
   assertApiRequests(demoStart, secondApiToken, paths, demoBackend);
 });
 
@@ -1184,7 +1446,7 @@ test("purchases ignore client buyer IDs in Real and verify household buyers in D
   assert.match(await (await demo.request(shoppingPage)).text(), /name="memberId"/);
   const realStart = backend.requests.length;
   assert.equal((await (await submit(real, path, { itemId: "item-1", memberId: "member-2" })).json()).type, "success");
-  assertApiRequests(realStart, apiToken, [membershipEndpoint, "GET /api/shopping-items", endpoint]);
+  assertApiRequests(realStart, apiToken, [membershipEndpoint, "GET /api/shopping-items/item-1", endpoint]);
   assert.equal(backend.requests.at(-1).body, null);
 
   mockBackendResponse(context, "GET /api/members", () => [200, [
@@ -1195,14 +1457,17 @@ test("purchases ignore client buyer IDs in Real and verify household buyers in D
   const rejected = await (await submit(demo, path, { itemId: "item-1", memberId: "foreign" })).json();
   assert.equal(rejected.status, 400);
   assert.match(rejected.data, /buyer from the selected household/);
-  assertApiRequests(demoStart, secondApiToken, ["GET /api/shopping-items", "GET /api/members"], demoBackend);
+  assertApiRequests(demoStart, secondApiToken, ["GET /api/shopping-items/item-1", "GET /api/members"], demoBackend);
   assert.equal((await (await submit(demo, path, { itemId: "item-1", memberId: "member-2" })).json()).type, "success");
   assert.deepEqual(demoBackend.requests.at(-1).body, { memberId: "member-2" });
 
-  mockBackendResponse(context, "GET /api/shopping-items", () => [200, [
-    { id: "item-1", name: "Bought milk", householdId: "household-1", status: "BOUGHT", points: 4, boughtByMemberId: "member-2", boughtAt: "2026-11-25T18:00:00" },
-    { id: "old-item", name: "Old item", householdId: "household-1", status: "BOUGHT" },
-  ]], demoBackend);
+  const boughtMilk = { id: "item-1", name: "Bought milk", householdId: "household-1", status: "BOUGHT", points: 4,
+    boughtByMemberId: "member-2", boughtAt: "2026-11-25T18:00:00" };
+  mockBackendResponse(context, "GET /api/shopping-items/paged", () => [200, {
+    content: [boughtMilk, { id: "old-item", name: "Old item", householdId: "household-1", status: "BOUGHT" }],
+    number: 0, totalPages: 1,
+  }], demoBackend);
+  mockBackendResponse(context, "GET /api/shopping-items/item-1", () => [200, boughtMilk], demoBackend);
   const bought = await (await demo.request(`${shoppingPage}&status=BOUGHT`)).text();
   assert.match(bought, /4 Shopping Points earned/);
   assert.match(bought, /Bought by Buyer Roomie/);
@@ -1210,7 +1475,7 @@ test("purchases ignore client buyer IDs in Real and verify household buyers in D
   const retryStart = demoBackend.requests.length;
   const retry = await (await submit(demo, path, { itemId: "item-1", memberId: "member-2" })).json();
   assert.equal(retry.status, 409);
-  assertApiRequests(retryStart, secondApiToken, ["GET /api/shopping-items"], demoBackend);
+  assertApiRequests(retryStart, secondApiToken, ["GET /api/shopping-items/item-1"], demoBackend);
 });
 
 test("all main headings have a labelled native info dialog with a close control", async () => {

@@ -1,18 +1,19 @@
 <script>
   import { enhance } from "$app/forms";
+  import ListPagination from "#lib/ListPagination.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
   import CreateChoreForm from "./CreateChoreForm.svelte";
   import { weekdays } from "./weekdays.js";
 
   let { data, form } = $props();
   let {
-    households, householdId, filter, chores, rotations, members, actingMemberId,
+    households, householdId, filter, chores, pagination, rotations, members, actingMemberId,
     householdError, choresError, rotationsError, membersError,
   } = $derived(data);
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
   let eligibleMembers = $derived(data.membership ? members.filter(({ active }) => active) : members);
   let feedback = $derived(form?.householdId === householdId ? form : null);
-  let actionQuery = $derived(`${viewQuery(householdId, filter, actingMemberId)}&`);
+  let actionQuery = $derived(`${viewQuery(householdId, filter, actingMemberId, (pagination?.number ?? 0) + 1)}&`);
   let submitting = $state(false);
 
   const filters = [
@@ -28,10 +29,11 @@
     DONE: "text-bg-success",
   };
 
-  function viewQuery(householdId, status, actingMemberId) {
+  function viewQuery(householdId, status, actingMemberId, pageNumber = 1) {
     const params = new URLSearchParams({ householdId });
     if (status) params.set("status", status);
     if (!data.membership && actingMemberId) params.set("actingMemberId", actingMemberId);
+    if (pageNumber > 1) params.set("pageNumber", pageNumber);
     return `?${params}`;
   }
 
@@ -87,7 +89,7 @@
               <option value={member.id}>{member.name}</option>
             {/each}
           </select>
-          <div class="form-text" id="acting-member-help">Simulates a household member for testing chore completion.</div>
+          <div class="form-text" id="acting-member-help">Simulates a household member for chore self-assignment and completion.</div>
           {#if members.length}
             <noscript><button class="btn btn-secondary mt-2" type="submit">Use this member</button></noscript>
           {/if}
@@ -222,20 +224,29 @@
           {#if chore.notes?.trim()}<p class="text-break mb-0 mt-2">{chore.notes}</p>{/if}
 
           {#if chore.status === "OPEN" && (!data.membership || !chore.rotationId)}
-            <form class="d-flex flex-wrap align-items-center gap-2 mt-3" method="post"
-              action={`${actionQuery}/assignChore`} use:enhance={enhanceMutation}>
-              <input type="hidden" name="choreId" value={chore.id} />
-              <label class="visually-hidden" for={`assignee-${chore.id}`}>Member for {chore.title}</label>
-              <select class="form-select form-select-sm w-auto mw-100" id={`assignee-${chore.id}`} name="memberId"
-                required disabled={eligibleMembers.length === 0}>
-                <option value="">{eligibleMembers.length ? "Select a member" : "No members available"}</option>
-                {#each eligibleMembers as member (member.id)}
-                  <option value={member.id}>{member.name}</option>
-                {/each}
-              </select>
-              <button class="btn btn-sm btn-outline-roomies" type="submit" disabled={submitting || eligibleMembers.length === 0}
-                aria-label={`Assign ${chore.title}`}>Assign</button>
-            </form>
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+              {#if !chore.rotationId && actingMemberId}
+                <form method="post" action={`${actionQuery}/assignToMe`} use:enhance={enhanceMutation}>
+                  <input type="hidden" name="choreId" value={chore.id} />
+                  <button class="btn btn-sm btn-roomies" type="submit" disabled={submitting}
+                    aria-label={`Assign to me: ${chore.title}`}>Assign to me</button>
+                </form>
+              {/if}
+              <form class="d-flex flex-wrap align-items-center gap-2" method="post"
+                action={`${actionQuery}/assignChore`} use:enhance={enhanceMutation}>
+                <input type="hidden" name="choreId" value={chore.id} />
+                <label class="visually-hidden" for={`assignee-${chore.id}`}>Member for {chore.title}</label>
+                <select class="form-select form-select-sm w-auto mw-100" id={`assignee-${chore.id}`} name="memberId"
+                  required disabled={eligibleMembers.length === 0}>
+                  <option value="">{eligibleMembers.length ? "Select a member" : "No members available"}</option>
+                  {#each eligibleMembers as member (member.id)}
+                    <option value={member.id}>{member.name}</option>
+                  {/each}
+                </select>
+                <button class="btn btn-sm btn-outline-roomies" type="submit" disabled={submitting || eligibleMembers.length === 0}
+                  aria-label={`Assign ${chore.title}`}>Assign</button>
+              </form>
+            </div>
           {:else if chore.status === "ASSIGNED" && actingMemberId && actingMemberId === chore.assignedMemberId}
             <form class="mt-3" method="post" action={`${actionQuery}/completeChore`} use:enhance={enhanceMutation}>
               <input type="hidden" name="choreId" value={chore.id} />
@@ -246,5 +257,7 @@
         </li>
       {/each}
     </ul>
+    <ListPagination {pagination} label="Chore pages" showSinglePage
+      hrefFor={(number) => viewQuery(householdId, filter, actingMemberId, number)} />
   {/if}
 {/if}
