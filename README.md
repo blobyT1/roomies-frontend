@@ -77,3 +77,43 @@ npm run test:auth
 ```
 
 Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und zwei simulierten Backends. Sie prüfen die Umgebungstrennung, die WG-Mitgliedschaft und die Rollenprüfungen für Onboarding und Verwaltung. Sie benötigen keine Zugangsdaten.
+
+## Docker
+
+Das Dockerfile baut das Frontend mit Node.js 24 und startet den SvelteKit-Produktionsserver als Benutzer `node`. Im Container lauscht der Server auf `0.0.0.0:3000`.
+
+### Lokaler Smoke-Test
+
+```powershell
+docker build -t roomies-frontend:local .
+docker run --rm -d --name roomies-frontend -p 127.0.0.1:3000:3000 roomies-frontend:local
+curl.exe --retry 5 --retry-connrefused -i http://localhost:3000/
+curl.exe -i http://localhost:3000/robots.txt
+curl.exe -i http://localhost:3000/chores
+docker logs roomies-frontend
+docker stop roomies-frontend
+```
+
+Die Startseite und `robots.txt` liefern HTTP 200. `/chores` leitet ohne Anmeldung mit HTTP 303 zur Startseite weiter. HTTP auf localhost genügt für diese Prüfung. Für den vollständigen Auth0-Login ist ein HTTPS-Origin erforderlich.
+
+### REAL und DEMO verbinden
+
+Lege `.env.docker` anhand von `.env.example` an. Für den vollständigen Betrieb braucht der Container `API_BASE_URL_REAL`, `API_BASE_URL_DEMO`, `DEMO_PASSWORD_HASH`, `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `AUTH0_REDIRECT_URI`, `AUTH0_POST_LOGOUT_REDIRECT_URI` und `AUTH_SESSION_SECRET`. Docker übergibt die Werte beim Start. SvelteKit liest sie serverseitig über `$app/env/private`. `.dockerignore` schliesst die Datei mit den Zugangsdaten vom Build-Kontext aus.
+
+Setze für ein gemeinsames Docker-Netz beispielsweise `API_BASE_URL_REAL=http://roomies-real:8080` und `API_BASE_URL_DEMO=http://roomies-demo:8080`. Die Hostnamen müssen den tatsächlichen Containernamen oder Netzwerk-Aliasen entsprechen. `localhost` bezeichnet im Frontend-Container das Frontend selbst. Der SvelteKit-Server wählt anhand der authentifizierten Sitzung das passende Backend aus.
+
+```powershell
+docker network create roomies
+docker network connect roomies roomies-real
+docker network connect roomies roomies-demo
+docker run --rm -d --name roomies-frontend --network roomies --env-file .env.docker -p 127.0.0.1:3000:3000 roomies-frontend:local
+docker exec roomies-frontend node -e "Promise.all(['roomies-real','roomies-demo'].map(host => require('node:dns').promises.lookup(host))).then(console.log).catch(error => { console.error(error.message); process.exitCode = 1; })"
+```
+
+### Öffentlicher HTTPS-Origin
+
+Der installierte Node-Adapter 6.0.0 ermittelt den Origin aus dem `Host`-Header und erwartet standardmässig HTTPS. Gib den öffentlichen Host am TLS-Eingang an den Container weiter und begrenze das Routing auf die vorgesehenen Hosts. Setze `HOST_HEADER`, `PROTOCOL_HEADER` oder `PORT_HEADER` nur, wenn ein vertrauenswürdiger Proxy die darin benannten Header kontrolliert. [SvelteKit Node-Adapter](https://svelte.dev/docs/kit/adapter-node#Environment-variables-PROTOCOL_HEADER-HOST_HEADER-and-PORT_HEADER)
+
+Setze `AUTH0_REDIRECT_URI` auf die öffentliche HTTPS-URL mit `/auth/callback` und `AUTH0_POST_LOGOUT_REDIRECT_URI` auf die Logout-URL desselben Origins. Trage Callback-URL, Logout-URL und öffentlichen Web-Origin auch in Auth0 ein. Verwende denselben Sitzungsschlüssel für alle Instanzen desselben Deployments.
+
+Für Azure App Service stellst du dasselbe Image über eine erreichbare Registry bereit. Hinterlege die Laufzeitwerte in den App-Einstellungen, setze die vom Frontend erreichbaren Backend-URLs ein und konfiguriere Port 3000 als Anwendungsport. Beim klassischen Custom-Container-Setup setzt du dafür `WEBSITES_PORT=3000`. [Azure App Service für Custom Container](https://learn.microsoft.com/en-us/azure/app-service/configure-custom-container)
