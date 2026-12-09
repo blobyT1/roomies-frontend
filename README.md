@@ -77,3 +77,76 @@ npm run test:auth
 ```
 
 Die Tests verwenden den Produktions-Build mit simuliertem Auth0 und zwei simulierten Backends. Sie prüfen die Umgebungstrennung, die WG-Mitgliedschaft und die Rollenprüfungen für Onboarding und Verwaltung. Sie benötigen keine Zugangsdaten.
+
+## Docker
+
+Das Dockerfile baut das Frontend mit Node.js 24 und startet den SvelteKit-Produktionsserver als Benutzer `node`. Im Container lauscht der Server auf `0.0.0.0:3000`.
+
+### Lokaler Smoke-Test
+
+```powershell
+docker build -t roomies-frontend:local .
+docker run --rm -d --name roomies-frontend -p 127.0.0.1:3000:3000 roomies-frontend:local
+curl.exe --retry 5 --retry-connrefused -i http://localhost:3000/
+curl.exe -i http://localhost:3000/robots.txt
+curl.exe -i http://localhost:3000/chores
+docker logs roomies-frontend
+docker stop roomies-frontend
+```
+
+Die Startseite und `robots.txt` liefern HTTP 200. `/chores` leitet ohne Anmeldung mit HTTP 303 zur Startseite weiter. HTTP auf localhost genügt für diese Prüfung. Für den vollständigen Auth0-Login ist ein HTTPS-Origin erforderlich.
+
+### REAL und DEMO verbinden
+
+Lege `.env.docker` anhand von `.env.example` an. Für den vollständigen Betrieb braucht der Container `API_BASE_URL_REAL`, `API_BASE_URL_DEMO`, `DEMO_PASSWORD_HASH`, `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_AUDIENCE`, `AUTH0_REDIRECT_URI`, `AUTH0_POST_LOGOUT_REDIRECT_URI` und `AUTH_SESSION_SECRET`. Docker übergibt die Werte beim Start. SvelteKit liest sie serverseitig über `$app/env/private`. `.dockerignore` schliesst die Datei mit den Zugangsdaten vom Build-Kontext aus.
+
+Setze für ein gemeinsames Docker-Netz beispielsweise `API_BASE_URL_REAL=http://roomies-real:8080` und `API_BASE_URL_DEMO=http://roomies-demo:8080`. Die Hostnamen müssen den tatsächlichen Containernamen oder Netzwerk-Aliasen entsprechen. `localhost` bezeichnet im Frontend-Container das Frontend selbst. Der SvelteKit-Server wählt anhand der authentifizierten Sitzung das passende Backend aus.
+
+```powershell
+docker network create roomies
+docker network connect roomies roomies-real
+docker network connect roomies roomies-demo
+docker run --rm -d --name roomies-frontend --network roomies --env-file .env.docker -p 127.0.0.1:3000:3000 roomies-frontend:local
+docker exec roomies-frontend node -e "Promise.all(['roomies-real','roomies-demo'].map(host => require('node:dns').promises.lookup(host))).then(console.log).catch(error => { console.error(error.message); process.exitCode = 1; })"
+```
+
+### Öffentlicher HTTPS-Origin
+
+Der installierte Node-Adapter 6.0.0 ermittelt den Origin aus dem `Host`-Header und erwartet standardmässig HTTPS. Gib den öffentlichen Host am TLS-Eingang an den Container weiter und begrenze das Routing auf die vorgesehenen Hosts. Setze `HOST_HEADER`, `PROTOCOL_HEADER` oder `PORT_HEADER` nur, wenn ein vertrauenswürdiger Proxy die darin benannten Header kontrolliert. [SvelteKit Node-Adapter](https://svelte.dev/docs/kit/adapter-node#Environment-variables-PROTOCOL_HEADER-HOST_HEADER-and-PORT_HEADER)
+
+Setze `AUTH0_REDIRECT_URI` auf die öffentliche HTTPS-URL mit `/auth/callback` und `AUTH0_POST_LOGOUT_REDIRECT_URI` auf die Logout-URL desselben Origins. Trage Callback-URL, Logout-URL und öffentlichen Web-Origin auch in Auth0 ein. Verwende denselben Sitzungsschlüssel für alle Instanzen desselben Deployments.
+
+Für Azure App Service stellst du dasselbe Image über eine erreichbare Registry bereit. Hinterlege die Laufzeitwerte in den App-Einstellungen, setze die vom Frontend erreichbaren Backend-URLs ein und konfiguriere Port 3000 als Anwendungsport. Beim klassischen Custom-Container-Setup setzt du dafür `WEBSITES_PORT=3000`. [Azure App Service für Custom Container](https://learn.microsoft.com/en-us/azure/app-service/configure-custom-container)
+
+## Frontend auf Azure App Service bereitstellen
+
+1. Öffne im Azure-Portal die Übersicht von `roomies-real-backend` und prüfe den verwendeten App Service Plan. Erstelle die Web App `roomies-frontend` in der vorhandenen Ressourcengruppe `roomies` und wähle **denselben Linux-App-Service-Plan** in **Austria East** mit Tarif **F1 (Free)**. Wähle **Publish: Container** und die klassische Container-Konfiguration. Falls das Portal ein Startimage verlangt, kannst du das Quickstart-Image wählen. Der Workflow setzt später das Roomies-Image.
+2. Aktiviere für die Frontend-Web-App **HTTPS Only** und **SCM Basic Auth Publishing Credentials**. Setze `WEBSITE_WEBDEPLOY_USE_SCM=true` in den App-Einstellungen. Speichere die Einstellungen und lade das Veröffentlichungsprofil der **Frontend-Web-App** aus deren Übersicht herunter. [Azure-Deployment mit Veröffentlichungsprofil](https://learn.microsoft.com/en-us/azure/app-service/deploy-container-github-action)
+3. Lege im Frontend-Repository unter **Settings → Secrets and variables → Actions** die Repository-Secrets `AZURE_WEBAPP_NAME` mit dem Wert `roomies-frontend` und `AZURE_WEBAPP_PUBLISH_PROFILE` mit dem vollständigen XML-Inhalt des heruntergeladenen Profils an.
+
+### Azure-App-Einstellungen
+
+Kopiere unter **Übersicht → Standarddomäne** die tatsächlichen Azure-Domains beider Web Apps. Verwende die daraus gebildeten HTTPS-URLs in der Tabelle. Der öffentliche Frontend-Origin besteht aus `https://` und der Frontend-Domain.
+
+| App-Einstellung | Wert |
+| --- | --- |
+| `WEBSITES_PORT` | `3000` |
+| `API_BASE_URL_REAL` | HTTPS-Basis-URL aus der Azure-Übersicht von `roomies-real-backend`, ohne `/api` |
+| `AUTH0_DOMAIN` | Auth0-Tenant-Domain ohne `https://` |
+| `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET` | Werte der Auth0-Anwendung **Roomies Web App** |
+| `AUTH0_AUDIENCE` | Audience der Roomies API, wie im REAL-Backend konfiguriert |
+| `AUTH0_REDIRECT_URI` | Öffentlicher Frontend-Origin mit `/auth/callback` |
+| `AUTH0_POST_LOGOUT_REDIRECT_URI` | Öffentlicher Frontend-Origin |
+| `AUTH_SESSION_SECRET` | 32 zufällige Bytes als Base64url, siehe [Auth0 Universal Login](#auth0-universal-login) |
+
+Der installierte Node-Adapter 6.0.0 verwendet den öffentlichen `Host`-Header von App Service und standardmässig HTTPS. `ORIGIN` aus der Unterrichtsvorlage ist bei dieser Adapter-Version wirkungslos. Der Origin in den Auth0-URLs muss mit dem Host übereinstimmen, den Azure der Anwendung weitergibt. `API_BASE_URL_DEMO` und `DEMO_PASSWORD_HASH` kannst du beim späteren DEMO-Deployment ergänzen. [SvelteKit Node-Adapter](https://svelte.dev/docs/kit/adapter-node#Environment-variables-PROTOCOL_HEADER-HOST_HEADER-and-PORT_HEADER)
+
+Ergänze in Auth0 unter **Roomies Web App → Settings** die HTTPS-Callback-URL unter **Allowed Callback URLs**, den öffentlichen Origin unter **Allowed Logout URLs** und denselben Origin unter **Allowed Web Origins**. Behalte die vorhandenen localhost-Einträge für die Entwicklung.
+
+### GHCR und manuelles Deployment
+
+Der Workflow veröffentlicht mit dem automatischen `GITHUB_TOKEN` nach `ghcr.io/<owner>/<repository>:<commit-sha>`. Für ein privates GHCR-Paket braucht App Service eigene Lesezugangsdaten. Setze `DOCKER_REGISTRY_SERVER_URL=https://ghcr.io`, `DOCKER_REGISTRY_SERVER_USERNAME` auf den GitHub-Benutzernamen und `DOCKER_REGISTRY_SERVER_PASSWORD` auf einen PAT (classic) mit `read:packages` und Zugriff auf das Paket. Für öffentliche GHCR-Pakete genügt der anonyme Pull. [GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+
+Sobald der Workflow im GitHub-Standardbranch liegt, öffne **Actions → Deploy Roomies Frontend to Azure App Service → Run workflow** und wähle den Branch. Prüfe im Workflow-Lauf den Build, den GHCR-Push und das Deployment desselben Tags. Öffne nach dem Start die öffentliche HTTPS-Adresse und teste Login, Logout sowie eine Aktion im REAL-Modus. [Manuelle Workflows auf GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
+Bei einem Image-Pull-Fehler prüfe in **Deployment Center → Logs** zuerst GHCR-Berechtigungen und Tag. Bei Startproblemen sieh im Azure-**Log stream** nach und prüfe `WEBSITES_PORT=3000`. Bei Login- oder Formularfehlern gleiche den öffentlichen Host mit den Auth0-URLs ab.
