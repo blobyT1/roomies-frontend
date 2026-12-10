@@ -131,7 +131,7 @@ export const actions = {
         return fail(400, { householdId, error: "Choose a buyer from the selected household." });
       }
 
-      await api.put(`/api/shopping-items/${encodeURIComponent(itemId)}/buy`, buyer ? { memberId: buyer } : undefined);
+      await api.put(`/api/shopping-items/${encodeURIComponent(itemId)}/buy`, buyer ? { memberId: buyer } : {});
       return { householdId, success: "Item marked as bought." };
     } catch (error) {
       const status = apiStatus(error);
