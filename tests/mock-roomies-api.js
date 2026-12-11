@@ -63,6 +63,7 @@ const getResponses = {
 };
 
 const mutationResponses = {
+  "POST /api/ai/chat": [200, { reply: "In dieser WG ist noch eine Aufgabe offen." }],
   "POST /api/households": [201, { id: "test-household" }],
   "POST /api/members": [201, {}],
   "POST /api/chores": [201, {}],
