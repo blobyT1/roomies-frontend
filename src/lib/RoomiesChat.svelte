@@ -5,8 +5,8 @@
   const id = $props.id();
   const examples = [
     "Welche Aufgaben sind noch offen?",
-    "Suche Aufgaben zum Badezimmer.",
-    "Welche Aufgaben wurden bereits erledigt?",
+    "Was fehlt auf der Einkaufsliste?",
+    "Welche Ausgabenanteile sind noch offen?",
   ];
   const unavailable = "Der Chat konnte keine Antwort laden. Versuche es erneut.";
   let messages = $state([]);
@@ -97,7 +97,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrollable transcript must be reachable by keyboard.) -->
   <div class="chat-transcript p-3" role="log" aria-label="Unterhaltung" tabindex="0" bind:this={transcript}>
     {#if messages.length === 0}
-      <p class="mb-3">Hallo! Ich helfe dir, Aufgaben in deiner WG nachzuschlagen.</p>
+      <p class="mb-3">Hallo! Frag mich nach Aufgaben, Einkäufen oder Ausgaben in deiner WG.</p>
       <div class="d-flex flex-column align-items-start gap-2">
         {#each examples as question (question)}
           <button class="btn btn-sm btn-outline-roomies text-start" type="button" onclick={() => send(question)}>
