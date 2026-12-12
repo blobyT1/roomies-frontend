@@ -1,5 +1,6 @@
 <script>
   import { onDestroy, tick } from "svelte";
+  import AiCreationDraft from "./AiCreationDraft.svelte";
 
   let { householdId } = $props();
   const id = $props.id();
@@ -10,6 +11,7 @@
   ];
   const unavailable = "Der Chat konnte keine Antwort laden. Versuche es erneut.";
   let messages = $state([]);
+  let creating = $state(false);
   let draft = $state("");
   let pending = $state(false);
   let failure = $state("");
@@ -30,7 +32,7 @@
 
   function showChat() {
     dialog.showModal();
-    composer.focus();
+    composer?.focus();
     void scrollToLatest();
   }
 
@@ -94,6 +96,14 @@
     </form>
   </header>
 
+  <div class="d-flex gap-2 px-3 py-2 border-bottom" role="group" aria-label="Chat-Modus">
+    <button type="button" class="btn btn-sm btn-outline-roomies" aria-pressed={!creating}
+      onclick={() => creating = false}>Fragen stellen</button>
+    <button type="button" class="btn btn-sm btn-outline-roomies" aria-pressed={creating}
+      onclick={() => creating = true}>Mit KI erstellen</button>
+  </div>
+
+  <div class="flex-grow-1 chat-mode" class:d-none={creating}>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrollable transcript must be reachable by keyboard.) -->
   <div class="chat-transcript p-3" role="log" aria-label="Unterhaltung" tabindex="0" bind:this={transcript}>
     {#if messages.length === 0}
@@ -135,6 +145,10 @@
       maxlength="2000" enterkeyhint="send" required bind:this={composer} bind:value={draft} />
     <button class="btn btn-roomies" type="submit" disabled={pending || !draft.trim()}>Senden</button>
   </form>
+  </div>
+  <div class="flex-grow-1 chat-mode" class:d-none={!creating}>
+    <AiCreationDraft {householdId} />
+  </div>
 </dialog>
 
 <style>
@@ -161,6 +175,12 @@
   .chat-panel[open] {
     display: flex;
     flex-direction: column;
+  }
+
+  .chat-mode {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 
   .chat-panel::backdrop {

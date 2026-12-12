@@ -150,3 +150,16 @@ Der Workflow veröffentlicht mit dem automatischen `GITHUB_TOKEN` nach `ghcr.io/
 Sobald der Workflow im GitHub-Standardbranch liegt, öffne **Actions → Deploy Roomies Frontend to Azure App Service → Run workflow** und wähle den Branch. Prüfe im Workflow-Lauf den Build, den GHCR-Push und das Deployment desselben Tags. Öffne nach dem Start die öffentliche HTTPS-Adresse und teste Login, Logout sowie eine Aktion im REAL-Modus. [Manuelle Workflows auf GitHub](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 Bei einem Image-Pull-Fehler prüfe in **Deployment Center → Logs** zuerst GHCR-Berechtigungen und Tag. Bei Startproblemen sieh im Azure-**Log stream** nach und prüfe `WEBSITES_PORT=3000`. Bei Login- oder Formularfehlern gleiche den öffentlichen Host mit den Auth0-URLs ab.
+
+## Mit KI erstellen
+
+Im Roomies Chat öffnet **Mit KI erstellen** eine Vorschau für eine Aufgabe, einen
+Einkaufsartikel oder eine Ausgabe. Nach der Beschreibung kannst du alle Felder
+bearbeiten und anschliessend **Bestätigen und erstellen** wählen. Bei Ausgaben
+wählst du die Beteiligten und siehst die voraussichtliche Aufteilung in Rappen.
+In REAL stammt der Ersteller aus deiner aktiven Mitgliedschaft. In DEMO kannst
+du ihn aus der aktuellen WG auswählen.
+
+Generierung und Bestätigung laufen über die bestehenden Auth0-Sitzungen im
+Frontend. Bestätigungen gelten für 15 Minuten und sind an Sitzung, WG und
+Entwurfstyp gebunden. Nach einem Neustart kannst du einen neuen Entwurf erzeugen.

@@ -7,6 +7,8 @@ import { runInNewContext } from "node:vm";
 import { EncryptJWT, exportJWK, generateKeyPair, jwtDecrypt, SignJWT } from "jose";
 import { calculatePKCECodeChallenge } from "openid-client";
 import { createDemoPasswordHash } from "#lib/server/demo-password.js";
+import { validateDraft } from "#lib/ai-drafts.js";
+import { previewSplit } from "../src/routes/finances/amounts.js";
 import { createMockRoomiesApi } from "./mock-roomies-api.js";
 
 const origin = "https://roomies.test";
@@ -1075,12 +1077,149 @@ test("Chat maps upstream failures, timeout responses and malformed replies to sa
   assert.match((await malformed.json()).error, /keine gültige Antwort/);
 });
 
+const draftPath = "/api/ai/drafts";
+const confirmDraftPath = draftPath + "/confirm";
+const draftHousehold = "household-1";
+
+async function generateDraft(browser, type, instruction = "Ein Entwurf für meine WG") {
+  const response = await chatRequest(browser, { type, householdId: draftHousehold, instruction }, { path: draftPath });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+function confirmDraft(browser, preview, fields = {}, overrides = {}) {
+  return chatRequest(browser, { householdId: draftHousehold, type: preview.type, draftId: preview.draftId,
+    draft: { ...preview.draft, ...fields }, ...overrides }, { path: confirmDraftPath });
+}
+
+test("All three draft kinds use the authenticated backend and an abandoned preview performs no creation", async () => {
+  const real = await signedInBrowser();
+  const start = backend.requests.length;
+  const previews = [];
+  for (const type of ["CHORE", "SHOPPING", "EXPENSE"]) {
+    const preview = await generateDraft(real, type);
+    assert.equal(preview.type, type);
+    assert.match(preview.draftId, /^[0-9a-f-]{36}$/);
+    previews.push(preview);
+  }
+  assert.equal(previews[0].draft.points, 5);
+  assert.equal(previews[1].draft.quantity, "2 L");
+  assert.equal(previews[2].verifiedCreator, "member-1");
+  assert.deepEqual(previews[2].members.map(({ id, name }) => ({ id, name })), previews[2].members);
+  const posts = backend.requests.slice(start).filter(({ method }) => method === "POST");
+  assert.deepEqual(posts.map(({ path, body, authorization }) => [path, body.type, authorization]),
+    ["CHORE", "SHOPPING", "EXPENSE"].map((type) => [draftPath, type, "Bearer " + apiToken]));
+});
+
+test("Invalid requests and another household are rejected before draft generation", async () => {
+  const real = await signedInBrowser();
+  const start = backend.requests.length;
+  const input = { householdId: draftHousehold, type: "CHORE", instruction: "Abwasch" };
+  const send = (browser, body, headers) => chatRequest(browser, body, { path: draftPath, headers });
+  assert.equal((await send(client(), input)).status, 401);
+  assert.equal((await send(real, input, { origin: "https://foreign.test" })).status, 403);
+  assert.equal((await send(real, { ...input, type: "__proto__" })).status, 400);
+  assert.equal((await send(real, { ...input, instruction: " " })).status, 400);
+  assert.equal((await send(real, { ...input, instruction: "x".repeat(2001) })).status, 400);
+  assert.equal((await send(real, { ...input, householdId: "household-2" })).status, 403);
+  assert.equal(backend.requests.slice(start).filter(({ method }) => method === "POST").length, 0);
+});
+
+test("Edited chores and shopping items use the existing write endpoints only once per draft", async () => {
+  const browser = await signedInBrowser();
+  const chore = await generateDraft(browser, "CHORE");
+  const item = await generateDraft(browser, "SHOPPING");
+  const start = backend.requests.length;
+  assert.equal((await confirmDraft(browser, chore, { deadline: "2026-02-30" })).status, 400);
+  const fields = { title: "Küche abwischen", points: 3, notes: "<b>Sichtbarer Text</b>", assignedMemberId: "member-2" };
+  const results = await Promise.all([confirmDraft(browser, chore, fields), confirmDraft(browser, chore, fields)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
+  assert.match((await results.find(({ status }) => status === 201).json()).success, /erstellt/);
+  assert.equal((await confirmDraft(browser, item, { name: "Milch", quantity: "3 L", status: "BOUGHT" })).status, 201);
+  const posts = backend.requests.slice(start).filter(({ method }) => method === "POST");
+  assert.deepEqual(posts.map(({ path, body }) => [path, body]), [
+    ["/api/chores", { title: fields.title, points: 3, deadline: "2026-12-13", notes: fields.notes, householdId: draftHousehold }],
+    ["/api/shopping-items", { name: "Milch", quantity: "3 L", points: 1, notes: "", householdId: draftHousehold }],
+  ]);
+});
+
+test("Expense confirmation validates active participants and binds REAL and DEMO to separate creators", async (context) => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo({ accessToken: secondApiToken });
+  const realPreview = await generateDraft(real, "EXPENSE");
+  const demoPreview = await generateDraft(demo, "EXPENSE");
+  assert.equal(demoPreview.verifiedCreator, null);
+  const before = backend.requests.length;
+  const beforeDemo = demoBackend.requests.length;
+  const active = { id: "member-1", name: "Test Member", householdId: draftHousehold };
+  mockBackendResponse(context, "GET /api/members", () => [200, [active,
+    { id: "member-2", name: "Second Member", householdId: draftHousehold, status: "INACTIVE" },
+    { id: "foreign", name: "Foreign Member", householdId: "household-2" },
+  ]]);
+  for (const memberIds of [[], ["member-2"], ["foreign"], ["member-1", "member-1"]]) {
+    const invalid = await confirmDraft(real, realPreview, { memberIds });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual((await invalid.json()).missingFields, ["memberIds"]);
+  }
+  assert.equal((await confirmDraft(real, realPreview, { memberIds: ["member-1"], amount: "30.001" })).status, 400);
+  assert.equal((await confirmDraft(real, realPreview, {}, { householdId: "household-2" })).status, 403);
+  assert.equal((await confirmDraft(demo, realPreview, { createdByMemberId: "member-2" })).status, 409);
+  assert.equal((await confirmDraft(demo, demoPreview, { createdByMemberId: "foreign" })).status, 400);
+  assert.equal((await confirmDraft(real, realPreview, { memberIds: ["member-1"], createdByMemberId: "foreign", amount: "44,70" })).status, 201);
+  assert.equal((await confirmDraft(demo, demoPreview, { createdByMemberId: "member-2", memberIds: ["member-1", "member-2"] })).status, 201);
+  const realWrites = backend.requests.slice(before).filter(({ path, method }) => path === "/api/expenses" && method === "POST");
+  const demoWrites = demoBackend.requests.slice(beforeDemo).filter(({ path, method }) => path === "/api/expenses" && method === "POST");
+  assert.equal(realWrites.length, 1);
+  assert.equal(realWrites[0].body.createdByMemberId, "member-1");
+  assert.equal(realWrites[0].body.amount, 44.7);
+  assert.deepEqual(realWrites[0].body.memberIds, ["member-1"]);
+  assert.equal(demoWrites.length, 1);
+  assert.equal(demoWrites[0].authorization, "Bearer " + secondApiToken);
+  assert.equal(demoWrites[0].body.createdByMemberId, "member-2");
+  assert.deepEqual(demoWrites[0].body.memberIds, ["member-1", "member-2"]);
+});
+
+test("A rejected save allows correction while an uncertain save cannot be retried with the same draft", async (context) => {
+  const real = await signedInBrowser();
+  const first = await generateDraft(real, "SHOPPING");
+  const second = await generateDraft(real, "SHOPPING");
+  const endpoint = "POST /api/shopping-items";
+  context.after(() => backend.failures.delete(endpoint));
+  backend.failures.set(endpoint, 400);
+  const rejected = await confirmDraft(real, first, { name: "Äpfel" });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error, /Speichern abgelehnt/);
+  backend.failures.delete(endpoint);
+  assert.equal((await confirmDraft(real, first, { name: "Birnen" })).status, 201);
+  assert.equal(backend.requests.findLast(({ path }) => path === "/api/shopping-items").body.name, "Birnen");
+
+  backend.failures.set(endpoint, 500);
+  const uncertain = await confirmDraft(real, second, { name: "Bananen" });
+  assert.equal(uncertain.status, 502);
+  assert.equal((await uncertain.json()).blocked, true);
+  backend.failures.delete(endpoint);
+  const count = backend.requests.filter(({ path }) => path === "/api/shopping-items").length;
+  assert.equal((await confirmDraft(real, second, { name: "Bananen" })).status, 409);
+  assert.equal(backend.requests.filter(({ path }) => path === "/api/shopping-items").length, count);
+});
+
+test("The editable preview validates required values and shows the same cent split order as creation", () => {
+  assert.deepEqual(validateDraft("CHORE", { title: "Küche", points: 2 }).missingFields, ["points", "deadline"]);
+  const edited = { title: "Putzmittel", amount: "10,00", date: "2026-12-12", memberIds: ["1", "2", "3"] };
+  const members = ["1", "2", "3"].map((id) => ({ id }));
+  const result = validateDraft("EXPENSE", edited, members, "1");
+  assert.deepEqual(result.missingFields, []);
+  assert.equal(result.payload.amount, 10);
+  assert.deepEqual(previewSplit(1000n, 3), [334n, 333n, 333n]);
+});
+
 test("Chat launcher requires a valid household and stays out of onboarding", async (context) => {
   const anonymous = await (await client().request("/")).text();
   assert.doesNotMatch(anonymous, /chat-launcher/);
   const real = await signedInBrowser();
   const realPage = await (await real.request("/")).text();
   assert.match(realPage, /chat-launcher/);
+  assert.match(realPage, /Mit KI erstellen/);
   assert.doesNotMatch(realPage, /test-api-token|auth0\|test-subject/);
 
   const demo = await signedInDemo();

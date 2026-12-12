@@ -19,6 +19,14 @@ export function shareCents(amount) {
   return BigInt(Math.round(amount * 100));
 }
 
+export function previewSplit(cents, count) {
+  if (!count) return [];
+  const size = BigInt(count);
+  const base = cents / size;
+  const remainder = cents % size;
+  return Array.from({ length: count }, (_, index) => base + (BigInt(index) < remainder ? 1n : 0n));
+}
+
 export function formatCents(cents) {
   const whole = (cents / 100n).toLocaleString("en-CH");
   const fraction = (cents % 100n).toString().padStart(2, "0");
