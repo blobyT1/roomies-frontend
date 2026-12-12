@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
@@ -7,6 +7,8 @@ import { runInNewContext } from "node:vm";
 import { EncryptJWT, exportJWK, generateKeyPair, jwtDecrypt, SignJWT } from "jose";
 import { calculatePKCECodeChallenge } from "openid-client";
 import { createDemoPasswordHash } from "#lib/server/demo-password.js";
+import { validateDraft } from "#lib/ai-drafts.js";
+import { previewSplit } from "../src/routes/finances/amounts.js";
 import { createMockRoomiesApi } from "./mock-roomies-api.js";
 
 const origin = "https://roomies.test";
@@ -678,7 +680,7 @@ test("all existing Demo form actions authenticate their API calls and preserve r
   }
   const requests = demoBackend.requests.slice(start);
   const mutation = (path) => requests.find((request) => request.method !== "GET" && request.path === path);
-  assert.equal(mutation("/api/shopping-items/item-1/buy").body, null);
+  assert.deepEqual(mutation("/api/shopping-items/item-1/buy").body, {});
   assert.equal(mutation("/api/chores").body.points, 3);
   assert.equal(mutation("/api/chore-rotations").body.points, 5);
   assert.equal(mutation("/api/chore-rotations").body.weekday, "SUNDAY");
@@ -949,6 +951,288 @@ function mockBackendResponse(context, endpoint, response, api = backend) {
   api.overrides.set(endpoint, response);
   context.after(() => api.overrides.delete(endpoint));
 }
+
+const chatPath = "/api/ai/chat";
+const chatEndpoint = `POST ${chatPath}`;
+
+function chatRequest(browser, body, { path = chatPath, headers = {} } = {}) {
+  return browser.request(path, {
+    method: "POST",
+    headers: { origin, "content-type": "application/json", ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+test("Chat forwards only the current turn with the verified REAL or DEMO session token", async (context) => {
+  const [real, demo] = await Promise.all([
+    signedInBrowser(), signedInDemo({ accessToken: secondApiToken }),
+  ]);
+  const input = { householdId: "household-1", conversationId: randomUUID(), message: "Welche Aufgaben sind noch offen?" };
+  const reply = "Die Küche ist noch offen. <b>Plain text.</b>";
+  mockBackendResponse(context, chatEndpoint, () => [200, { reply, accessToken: apiToken, internal: "Gateway diagnostic" }]);
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+  const realResponse = await chatRequest(real, { ...input, history: ["previous"], token: "supplied token" },
+    { headers: { authorization: `Bearer ${secondApiToken}` } });
+  assert.equal(realResponse.status, 200);
+  assert.match(realResponse.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await realResponse.json(), { reply });
+  const realCalls = assertApiRequests(realStart, apiToken, [membershipEndpoint, chatEndpoint]);
+  assert.deepEqual(realCalls.find(({ path }) => path === chatPath).body, input);
+  assert.equal(demoBackend.requests.length, demoStart);
+
+  const nextTurn = { ...input, message: "Und im Badezimmer?" };
+  const beforeDemo = backend.requests.length;
+  const demoResponse = await chatRequest(demo, nextTurn, { headers: { authorization: `Bearer ${apiToken}` } });
+  assert.equal(demoResponse.status, 200);
+  assert.deepEqual(await demoResponse.json(), { reply: "In dieser WG ist noch eine Aufgabe offen." });
+  const demoCalls = assertApiRequests(demoStart, secondApiToken, ["GET /api/households", chatEndpoint], demoBackend);
+  assert.deepEqual(demoCalls.find(({ path }) => path === chatPath).body, nextTurn);
+  assert.equal(backend.requests.length, beforeDemo);
+});
+
+test("Chat rejects unauthenticated and expired sessions and foreign origins before reaching the backend", async (context) => {
+  const browser = await signedInBrowser({ expiresIn: 20 });
+  const input = { householdId: "household-1", conversationId: randomUUID(), message: "Hallo" };
+  const start = backend.requests.length;
+  const anonymous = await chatRequest(client(), input, { headers: { authorization: `Bearer ${apiToken}` } });
+  assert.equal(anonymous.status, 401);
+  assert.match((await anonymous.json()).error, /Melde dich an/);
+  const foreign = await chatRequest(browser, input, { headers: { origin: "https://foreign.test" } });
+  assert.equal(foreign.status, 403);
+  const missingOrigin = await browser.request(chatPath, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input),
+  });
+  assert.equal(missingOrigin.status, 403);
+
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  context.mock.timers.tick(21_000);
+  const expired = await chatRequest(browser, input);
+  assert.equal(expired.status, 401);
+  assert.match((await expired.json()).error, /abgelaufen/);
+  assert.equal(backend.requests.length, start);
+});
+
+test("Chat validates JSON, household, UUID and the 2000-character message limit", async () => {
+  const browser = await signedInBrowser();
+  const input = { householdId: "household-1", conversationId: randomUUID(), message: "Hallo" };
+  const start = backend.requests.length;
+  for (const body of ["{", "null", {}, { ...input, householdId: " " }, { ...input, householdId: "x".repeat(129) },
+    { ...input, conversationId: "bad-uuid" }, { ...input, conversationId: input.conversationId + "\n" },
+    { ...input, message: " " }, { ...input, message: 42 }, { ...input, message: "x".repeat(2001) }]) {
+    const response = await chatRequest(browser, body);
+    assert.equal(response.status, 400);
+    assert.equal(typeof (await response.json()).error, "string");
+  }
+  const contentType = await chatRequest(browser, input, { headers: { "content-type": "text/plain" } });
+  assert.equal(contentType.status, 415);
+  assert.equal(backend.requests.length, start);
+
+  const longest = { ...input, message: "x".repeat(2000) };
+  const accepted = await chatRequest(browser, longest);
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === chatPath).body, longest);
+});
+
+test("Chat checks the active REAL household and validates the selected DEMO household", async (context) => {
+  const extra = { householdId: "household-2", householdName: "Second Household", memberId: "member-3", memberName: "Test Member", role: "MEMBER" };
+  isolateMemberships(context, apiToken, [...backend.memberships.get(`Bearer ${apiToken}`), extra]);
+  const real = await signedInBrowser();
+  const demo = await signedInDemo();
+  const input = { householdId: "household-2", conversationId: randomUUID(), message: "Welche Aufgaben sind offen?" };
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+  const wrongReal = await chatRequest(real, input, { path: `${chatPath}?householdId=household-2` });
+  assert.equal(wrongReal.status, 403);
+  assertApiRequests(realStart, apiToken, [membershipEndpoint]);
+  const wrongDemo = await chatRequest(demo, input);
+  assert.equal(wrongDemo.status, 403);
+  assertApiRequests(demoStart, apiToken, ["GET /api/households"], demoBackend);
+
+  assert.equal((await real.request("/chores?householdId=household-2")).status, 200);
+  assert.equal((await chatRequest(real, input)).status, 200);
+  assert.deepEqual(backend.requests.findLast(({ path }) => path === chatPath).body, input);
+});
+
+test("Chat maps upstream failures, timeout responses and malformed replies to safe JSON errors", async (context) => {
+  const browser = await signedInBrowser();
+  const input = { householdId: "household-1", conversationId: randomUUID(), message: "Liste die Chores." };
+  context.after(() => backend.failures.delete(chatEndpoint));
+  for (const [upstream, expected, message] of [
+    [401, 401, /Melde dich erneut an/], [403, 403, /WG/], [500, 502, /Versuche es erneut/],
+    [502, 502, /Versuche es erneut/], [503, 503, /zurzeit nicht verfügbar/], [504, 504, /dauert zu lange/],
+  ]) {
+    backend.failures.set(chatEndpoint, upstream);
+    const response = await chatRequest(browser, input);
+    assert.equal(response.status, expected);
+    const body = await response.json();
+    assert.match(body.error, message);
+    assert.doesNotMatch(body.error, /Private backend diagnostic|test-api-token|test-client-secret/);
+    assert.deepEqual(Object.keys(body), ["error"]);
+  }
+  backend.failures.delete(chatEndpoint);
+  mockBackendResponse(context, chatEndpoint, () => [200, { reply: " ", internal: "Private backend diagnostic" }]);
+  const malformed = await chatRequest(browser, input);
+  assert.equal(malformed.status, 502);
+  assert.match((await malformed.json()).error, /keine gültige Antwort/);
+});
+
+const draftPath = "/api/ai/drafts";
+const confirmDraftPath = draftPath + "/confirm";
+const draftHousehold = "household-1";
+
+async function generateDraft(browser, type, instruction = "Ein Entwurf für meine WG") {
+  const response = await chatRequest(browser, { type, householdId: draftHousehold, instruction }, { path: draftPath });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+function confirmDraft(browser, preview, fields = {}, overrides = {}) {
+  return chatRequest(browser, { householdId: draftHousehold, type: preview.type, draftId: preview.draftId,
+    draft: { ...preview.draft, ...fields }, ...overrides }, { path: confirmDraftPath });
+}
+
+test("All three draft kinds use the authenticated backend and an abandoned preview performs no creation", async () => {
+  const real = await signedInBrowser();
+  const start = backend.requests.length;
+  const previews = [];
+  for (const type of ["CHORE", "SHOPPING", "EXPENSE"]) {
+    const preview = await generateDraft(real, type);
+    assert.equal(preview.type, type);
+    assert.match(preview.draftId, /^[0-9a-f-]{36}$/);
+    previews.push(preview);
+  }
+  assert.equal(previews[0].draft.points, 5);
+  assert.equal(previews[1].draft.quantity, "2 L");
+  assert.equal(previews[2].verifiedCreator, "member-1");
+  assert.deepEqual(previews[2].members.map(({ id, name }) => ({ id, name })), previews[2].members);
+  const posts = backend.requests.slice(start).filter(({ method }) => method === "POST");
+  assert.deepEqual(posts.map(({ path, body, authorization }) => [path, body.type, authorization]),
+    ["CHORE", "SHOPPING", "EXPENSE"].map((type) => [draftPath, type, "Bearer " + apiToken]));
+});
+
+test("Invalid requests and another household are rejected before draft generation", async () => {
+  const real = await signedInBrowser();
+  const start = backend.requests.length;
+  const input = { householdId: draftHousehold, type: "CHORE", instruction: "Abwasch" };
+  const send = (browser, body, headers) => chatRequest(browser, body, { path: draftPath, headers });
+  assert.equal((await send(client(), input)).status, 401);
+  assert.equal((await send(real, input, { origin: "https://foreign.test" })).status, 403);
+  assert.equal((await send(real, { ...input, type: "__proto__" })).status, 400);
+  assert.equal((await send(real, { ...input, instruction: " " })).status, 400);
+  assert.equal((await send(real, { ...input, instruction: "x".repeat(2001) })).status, 400);
+  assert.equal((await send(real, { ...input, householdId: "household-2" })).status, 403);
+  assert.equal(backend.requests.slice(start).filter(({ method }) => method === "POST").length, 0);
+});
+
+test("Edited chores and shopping items use the existing write endpoints only once per draft", async () => {
+  const browser = await signedInBrowser();
+  const chore = await generateDraft(browser, "CHORE");
+  const item = await generateDraft(browser, "SHOPPING");
+  const start = backend.requests.length;
+  assert.equal((await confirmDraft(browser, chore, { deadline: "2026-02-30" })).status, 400);
+  const fields = { title: "Küche abwischen", points: 3, notes: "<b>Sichtbarer Text</b>", assignedMemberId: "member-2" };
+  const results = await Promise.all([confirmDraft(browser, chore, fields), confirmDraft(browser, chore, fields)]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), [201, 409]);
+  assert.match((await results.find(({ status }) => status === 201).json()).success, /erstellt/);
+  assert.equal((await confirmDraft(browser, item, { name: "Milch", quantity: "3 L", status: "BOUGHT" })).status, 201);
+  const posts = backend.requests.slice(start).filter(({ method }) => method === "POST");
+  assert.deepEqual(posts.map(({ path, body }) => [path, body]), [
+    ["/api/chores", { title: fields.title, points: 3, deadline: "2026-12-13", notes: fields.notes, householdId: draftHousehold }],
+    ["/api/shopping-items", { name: "Milch", quantity: "3 L", points: 1, notes: "", householdId: draftHousehold }],
+  ]);
+});
+
+test("Expense confirmation validates active participants and binds REAL and DEMO to separate creators", async (context) => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo({ accessToken: secondApiToken });
+  const realPreview = await generateDraft(real, "EXPENSE");
+  const demoPreview = await generateDraft(demo, "EXPENSE");
+  assert.equal(demoPreview.verifiedCreator, null);
+  const before = backend.requests.length;
+  const beforeDemo = demoBackend.requests.length;
+  const active = { id: "member-1", name: "Test Member", householdId: draftHousehold };
+  mockBackendResponse(context, "GET /api/members", () => [200, [active,
+    { id: "member-2", name: "Second Member", householdId: draftHousehold, status: "INACTIVE" },
+    { id: "foreign", name: "Foreign Member", householdId: "household-2" },
+  ]]);
+  for (const memberIds of [[], ["member-2"], ["foreign"], ["member-1", "member-1"]]) {
+    const invalid = await confirmDraft(real, realPreview, { memberIds });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual((await invalid.json()).missingFields, ["memberIds"]);
+  }
+  assert.equal((await confirmDraft(real, realPreview, { memberIds: ["member-1"], amount: "30.001" })).status, 400);
+  assert.equal((await confirmDraft(real, realPreview, {}, { householdId: "household-2" })).status, 403);
+  assert.equal((await confirmDraft(demo, realPreview, { createdByMemberId: "member-2" })).status, 409);
+  assert.equal((await confirmDraft(demo, demoPreview, { createdByMemberId: "foreign" })).status, 400);
+  assert.equal((await confirmDraft(real, realPreview, { memberIds: ["member-1"], createdByMemberId: "foreign", amount: "44,70" })).status, 201);
+  assert.equal((await confirmDraft(demo, demoPreview, { createdByMemberId: "member-2", memberIds: ["member-1", "member-2"] })).status, 201);
+  const realWrites = backend.requests.slice(before).filter(({ path, method }) => path === "/api/expenses" && method === "POST");
+  const demoWrites = demoBackend.requests.slice(beforeDemo).filter(({ path, method }) => path === "/api/expenses" && method === "POST");
+  assert.equal(realWrites.length, 1);
+  assert.equal(realWrites[0].body.createdByMemberId, "member-1");
+  assert.equal(realWrites[0].body.amount, 44.7);
+  assert.deepEqual(realWrites[0].body.memberIds, ["member-1"]);
+  assert.equal(demoWrites.length, 1);
+  assert.equal(demoWrites[0].authorization, "Bearer " + secondApiToken);
+  assert.equal(demoWrites[0].body.createdByMemberId, "member-2");
+  assert.deepEqual(demoWrites[0].body.memberIds, ["member-1", "member-2"]);
+});
+
+test("A rejected save allows correction while an uncertain save cannot be retried with the same draft", async (context) => {
+  const real = await signedInBrowser();
+  const first = await generateDraft(real, "SHOPPING");
+  const second = await generateDraft(real, "SHOPPING");
+  const endpoint = "POST /api/shopping-items";
+  context.after(() => backend.failures.delete(endpoint));
+  backend.failures.set(endpoint, 400);
+  const rejected = await confirmDraft(real, first, { name: "Äpfel" });
+  assert.equal(rejected.status, 400);
+  assert.match((await rejected.json()).error, /Speichern abgelehnt/);
+  backend.failures.delete(endpoint);
+  assert.equal((await confirmDraft(real, first, { name: "Birnen" })).status, 201);
+  assert.equal(backend.requests.findLast(({ path }) => path === "/api/shopping-items").body.name, "Birnen");
+
+  backend.failures.set(endpoint, 500);
+  const uncertain = await confirmDraft(real, second, { name: "Bananen" });
+  assert.equal(uncertain.status, 502);
+  assert.equal((await uncertain.json()).blocked, true);
+  backend.failures.delete(endpoint);
+  const count = backend.requests.filter(({ path }) => path === "/api/shopping-items").length;
+  assert.equal((await confirmDraft(real, second, { name: "Bananen" })).status, 409);
+  assert.equal(backend.requests.filter(({ path }) => path === "/api/shopping-items").length, count);
+});
+
+test("The editable preview validates required values and shows the same cent split order as creation", () => {
+  assert.deepEqual(validateDraft("CHORE", { title: "Küche", points: 2 }).missingFields, ["points", "deadline"]);
+  const edited = { title: "Putzmittel", amount: "10,00", date: "2026-12-12", memberIds: ["1", "2", "3"] };
+  const members = ["1", "2", "3"].map((id) => ({ id }));
+  const result = validateDraft("EXPENSE", edited, members, "1");
+  assert.deepEqual(result.missingFields, []);
+  assert.equal(result.payload.amount, 10);
+  assert.deepEqual(previewSplit(1000n, 3), [334n, 333n, 333n]);
+});
+
+test("Chat launcher requires a valid household and stays out of onboarding", async (context) => {
+  const anonymous = await (await client().request("/")).text();
+  assert.doesNotMatch(anonymous, /chat-launcher/);
+  const real = await signedInBrowser();
+  const realPage = await (await real.request("/")).text();
+  assert.match(realPage, /chat-launcher/);
+  assert.match(realPage, /Mit KI erstellen/);
+  assert.doesNotMatch(realPage, /test-api-token|auth0\|test-subject/);
+
+  const demo = await signedInDemo();
+  for (const path of ["/", "/household?householdId=foreign"]) {
+    const page = await (await demo.request(path)).text();
+    assert.match(page, /Wähle zuerst eine WG aus/);
+    assert.doesNotMatch(page, /chat-launcher/);
+  }
+  assert.match(await (await demo.request(`/?${householdQuery}`)).text(), /chat-launcher/);
+  isolateMemberships(context, apiToken, []);
+  const onboarding = await (await real.request("/onboarding")).text();
+  assert.doesNotMatch(onboarding, /chat-launcher/);
+});
 
 test("Real accounts without a household onboard and receive the creator's Admin role and original Join Code", async (context) => {
   const key = isolateMemberships(context, apiToken, []);
@@ -1447,7 +1731,7 @@ test("purchases ignore client buyer IDs in Real and verify household buyers in D
   const realStart = backend.requests.length;
   assert.equal((await (await submit(real, path, { itemId: "item-1", memberId: "member-2" })).json()).type, "success");
   assertApiRequests(realStart, apiToken, [membershipEndpoint, "GET /api/shopping-items/item-1", endpoint]);
-  assert.equal(backend.requests.at(-1).body, null);
+  assert.deepEqual(backend.requests.at(-1).body, {});
 
   mockBackendResponse(context, "GET /api/members", () => [200, [
     { id: "member-2", name: "Buyer Roomie", householdId: "household-1" },

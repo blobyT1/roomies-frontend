@@ -1,4 +1,5 @@
 import { fail } from "@sveltejs/kit";
+import { isValidDate } from "#lib/dates.js";
 import { apiActionFailure, apiErrorMessage, apiStatus, createApiClient } from "#lib/server/api.js";
 import { isActiveMember, loadHouseholds, selectedHouseholdId } from "#lib/server/household-context.js";
 import { keepPageInRange, requestedPage } from "#lib/server/list-pagination.js";
@@ -19,11 +20,6 @@ async function loadShares(api, expenseId, memberIds) {
 function readText(formData, name) {
   const value = formData.get(name);
   return typeof value === "string" ? value.trim() : "";
-}
-
-function isValidDate(value) {
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 export async function load(event) {

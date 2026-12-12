@@ -63,6 +63,7 @@ const getResponses = {
 };
 
 const mutationResponses = {
+  "POST /api/ai/chat": [200, { reply: "In dieser WG ist noch eine Aufgabe offen." }],
   "POST /api/households": [201, { id: "test-household" }],
   "POST /api/members": [201, {}],
   "POST /api/chores": [201, {}],
@@ -73,6 +74,13 @@ const mutationResponses = {
   "PUT /api/chores/chore-2/complete": [200, {}],
   "PUT /api/shopping-items/item-1/buy": [200, {}],
   "PUT /api/expense-shares/share-1/pay": [200, {}],
+};
+
+const aiDrafts = {
+  CHORE: { title: "Küche reinigen", points: 5, deadline: "2026-12-13", notes: "" },
+  SHOPPING: { name: "Hafermilch", quantity: "2 L", notes: "", points: 1 },
+  EXPENSE: { title: "Putzmittel", amount: "30.00", date: "2026-12-12", deadline: null,
+    notes: "", memberIds: ["member-2"], suggestedDate: "2026-12-12" },
 };
 
 export function createMockRoomiesApi(tokens, { real = false } = {}) {
@@ -101,10 +109,12 @@ export function createMockRoomiesApi(tokens, { real = false } = {}) {
       ? { ...params, memberId: memberships.get(headers.authorization)?.find((row) => row.householdId === params.householdId)?.memberId }
       : params;
     const failure = acceptedHeaders.has(headers.authorization) ? failures.get(key) : 401;
+    const draft = key === "POST /api/ai/drafts" && Object.hasOwn(aiDrafts, body?.type)
+      ? [200, { type: body.type, draft: aiDrafts[body.type], missingFields: [], messages: [] }] : null;
     const [status, value] = failure ? [failure, { message: "Private backend diagnostic" }]
       : overrides.get(key)?.(call) ?? (key === "GET /api/onboarding/memberships" && real
         ? [200, memberships.get(headers.authorization) ?? []]
-        : method === "GET" && getResponses[path] ? [200, getResponses[path](query)] : mutationResponses[key] ?? [404, {}]);
+        : method === "GET" && getResponses[path] ? [200, getResponses[path](query)] : draft ?? mutationResponses[key] ?? [404, {}]);
     response.writeHead(status, { "content-type": "application/json" }).end(status === 204 ? "" : JSON.stringify(value));
   }
 

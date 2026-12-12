@@ -1,12 +1,18 @@
 <script>
   import { onMount } from "svelte";
   import { page } from "$app/state";
+  import RoomiesChat from "#lib/RoomiesChat.svelte";
   import favicon from "#lib/assets/favicon.svg";
   import "./styles.css";
 
   let { data, children } = $props();
   let mode = $state("light");
   let palette = $state("green");
+  const chatHouseholdId = $derived.by(() => {
+    if (data.environment === "REAL") return data.membership?.householdId;
+    const { householdId, households } = page.data;
+    if (data.environment === "DEMO" && households?.some(({ id }) => id === householdId)) return householdId;
+  });
 
   const palettes = ["Green", "Blue", "Yellow", "Red", "Orange", "Violet"];
 
@@ -134,4 +140,13 @@
 
 <main class="container py-4 py-lg-5">
   {@render children()}
+  {#if data.chatUserKey && data.environment === "DEMO" && !chatHouseholdId}
+    <p class="small text-body-secondary mt-4 mb-0">Wähle zuerst eine WG aus, um den Roomies Chat zu nutzen.</p>
+  {/if}
 </main>
+
+{#if data.chatUserKey && chatHouseholdId && page.route.id !== "/onboarding"}
+  {#key JSON.stringify([data.chatUserKey, data.environment, chatHouseholdId])}
+    <RoomiesChat householdId={chatHouseholdId} />
+  {/key}
+{/if}

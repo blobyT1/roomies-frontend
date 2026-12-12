@@ -1,6 +1,6 @@
 <script>
   import { enhance } from "$app/forms";
-  import { amountPattern, formatCents, parseExpenseAmount } from "./amounts.js";
+  import { amountPattern, formatCents, parseExpenseAmount, previewSplit } from "./amounts.js";
 
   let { members, recorderName, values = {}, action, submitting, enhanceMutation } = $props();
   let draftAmount = $state(null);
@@ -14,12 +14,10 @@
     const participants = members.filter(({ id }) => memberIds.includes(id));
     if (!parsed || participants.length === 0) return [];
 
-    const count = BigInt(participants.length);
-    const base = parsed.cents / count;
-    const remainder = Number(parsed.cents % count);
+    const shares = previewSplit(parsed.cents, participants.length);
     return participants.map((member, index) => ({
       ...member,
-      cents: base + (index < remainder ? 1n : 0n),
+      cents: shares[index],
     }));
   });
 
