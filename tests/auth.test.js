@@ -1008,7 +1008,7 @@ test("Dashboard and Weather page render independently of an unavailable weather 
   const html = await dashboard.text();
   assert.match(html, /aria-label="Wetter im Haushalt"/);
   assert.match(html, /href="\/weather\?householdId=household-1"/);
-  assert.doesNotMatch(html, /Weather data by Open-Meteo/);
+  assert.match(html, /Weather data by Open-Meteo/);
   assert.match(html, /Test milk/);
   const detail = await browser.request("/weather");
   assert.equal(detail.status, 200);

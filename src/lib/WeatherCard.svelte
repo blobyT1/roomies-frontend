@@ -83,7 +83,7 @@
     {:else if !weather}
       <p class="text-body-secondary" role="status">Wetter wird geladen…</p>
     {:else if detailed}
-      {@const { location, current, forecast, updatedAt } = weather}
+      {@const { location, current, forecast } = weather}
       <p class="text-body-secondary">{[location.region, location.country].filter(Boolean).join(", ")}</p>
       <div class="d-flex align-items-center gap-3 mb-3 roomies-accent-text">
         <WeatherIcon category={current.conditionCategory} isDay={current.isDay} />
@@ -128,10 +128,6 @@
         {/each}
       </ul>
 
-      <p class="small text-body-secondary mb-1">Abgerufen am
-        <time datetime={updatedAt}>{timestamp(updatedAt, location.timezone)}</time>
-        ({location.timezone})
-      </p>
     {:else}
       {@const { current } = weather}
       <div class="d-flex flex-wrap align-items-center gap-3 gap-md-4">
@@ -153,13 +149,17 @@
       </div>
     {/if}
 
-    {#if detailed}
-      <p class="small text-body-secondary mb-0">
-        <a href="https://open-meteo.com/">Weather data by Open-Meteo</a>
-        · Ortsdaten von <a href="https://www.geonames.org/">GeoNames</a>
-        · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+    {#if weather}
+      <p class="small text-body-secondary mb-1" class:mt-3={!detailed}>Abgerufen am
+        <time datetime={weather.updatedAt}>{timestamp(weather.updatedAt, weather.location.timezone)}</time>
+        ({weather.location.timezone})
       </p>
     {/if}
+    <p class="small text-body-secondary mb-0">
+      <a href="https://open-meteo.com/">Weather data by Open-Meteo</a>
+      · Ortsdaten von <a href="https://www.geonames.org/">GeoNames</a>
+      · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+    </p>
   </div>
 </section>
 
