@@ -36,6 +36,7 @@
 
   const navigation = [
     { label: "Dashboard", href: "/" },
+    { label: "Weather", href: "/weather" },
     { label: "Roomie Score", href: "/roomie-score" },
     { label: "Chores", href: "/chores" },
     { label: "Shopping List", href: "/shopping" },
@@ -45,6 +46,12 @@
   ];
 
   function householdHref(href, id = data.membership?.householdId) {
+    if (data.environment === "DEMO" && chatHouseholdId
+      && (href === "/weather" || (href === "/" && page.route.id === "/weather"))) {
+      const params = new URLSearchParams({ householdId: chatHouseholdId });
+      if (page.data.memberId) params.set("memberId", page.data.memberId);
+      return `${href}?${params}`;
+    }
     return id ? `${href}?${new URLSearchParams({ householdId: id })}` : href;
   }
 </script>

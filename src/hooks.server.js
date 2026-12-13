@@ -3,7 +3,7 @@ import { getAuthSettings } from "#lib/server/auth-config.js";
 import { loadSession } from "#lib/server/auth-cookies.js";
 import { loadHouseholdContext } from "#lib/server/household-context.js";
 
-const protectedSections = new Set(["chores", "shopping", "finances", "members", "household", "roomie-score"]);
+const protectedSections = new Set(["chores", "shopping", "finances", "members", "household", "roomie-score", "weather"]);
 
 export async function handle({ event, resolve }) {
   const { session, needsReauthentication } = await loadSession(event, getAuthSettings());
