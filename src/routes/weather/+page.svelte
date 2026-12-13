@@ -1,5 +1,6 @@
 <script>
   import { navigating } from "$app/state";
+  import PageInfo from "#lib/PageInfo.svelte";
   import WeatherCard from "#lib/WeatherCard.svelte";
 
   let { data } = $props();
@@ -7,11 +8,13 @@
     && navigating.to.url.searchParams.get("householdId") !== data.householdId);
 </script>
 
-<svelte:head><title>Wetter und Haushaltstipps | Roomies</title></svelte:head>
+<svelte:head><title>Weather | Roomies</title></svelte:head>
 
-<header class="roomies-intro rounded-3 p-4 p-md-5 mb-4">
-  <h1 class="display-5 fw-semibold mb-0">Wetter und Haushaltstipps</h1>
+<header class="d-flex align-items-center gap-2 mb-2">
+  <h1 class="mb-0">Weather</h1>
+  <PageInfo title="Weather" description="Sieh das aktuelle Wetter und die Fünf-Tage-Prognose für deine WG. Die Haushaltstipps helfen dir, Aufgaben wie Lüften oder Wäschetrocknen passend zum Wetter zu planen." />
 </header>
+<p class="lead mb-4">Check the forecast for your household.</p>
 
 {#if data.environment === "DEMO" && data.households.length}
   <form class="mb-4 col-sm-6 col-lg-4" method="get">

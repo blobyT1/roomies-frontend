@@ -153,14 +153,14 @@ Bei einem Image-Pull-Fehler prüfe in **Deployment Center → Logs** zuerst GHCR
 
 ## Wetter und Haushaltstipps
 
-Das Dashboard zeigt Wetter für die ausgewählte WG mit drei Prognosetagen und einem Tipp für heute. Über **Weather** oder **Zur Wettervorhersage** öffnet sich `/weather` mit fünf Prognosetagen, Niederschlag, Wind und Tipps. Beide Ansichten fragen den SvelteKit-Proxy `/api/weather` separat von den Seitendaten ab. Dieser leitet die Anfrage mit der bestehenden Session an das gewählte REAL- oder DEMO-Backend weiter. Die Antwort verwendet `Cache-Control: private, no-store`. Das Backend löst `Household.place` über Open-Meteo auf und speichert Wetterdaten zeitlich begrenzt im Arbeitsspeicher.
+Das Dashboard zeigt das aktuelle Wetter für die ausgewählte WG und einen Haushaltstipp für den Tag. Über **Weather** oder **Zur Wettervorhersage** öffnet sich `/weather` mit fünf Prognosetagen, Niederschlag, Wind, Haushaltstipps, Abrufzeit und Quellenangaben. Beide Ansichten fragen den SvelteKit-Proxy `/api/weather` separat von den Seitendaten ab. Dieser leitet die Anfrage mit der bestehenden Session an das gewählte REAL- oder DEMO-Backend weiter. Die Antwort verwendet `Cache-Control: private, no-store`. Das Backend löst `Household.place` über Open-Meteo auf und speichert Wetterdaten zeitlich begrenzt im Arbeitsspeicher.
 
 Für lokal und Azure gelten weiterhin die bestehenden Backend-URLs. Die Open-Meteo-Einstellungen sind optional und gehören ins Backend. Wetterdaten stammen von [Open-Meteo](https://open-meteo.com/) und Ortsdaten von [GeoNames](https://www.geonames.org/), lizenziert unter [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Die Gratis-API ist für nichtkommerzielle Projekte vorgesehen.
 
 ### Im Browser prüfen
 
-1. Melde dich in REAL an und öffne das Dashboard für eine WG mit Schweizer `place`. Prüfe, dass zuerst das Dashboard und danach die Wetterkarte sichtbar werden. Prüfe drei Prognosetage, den Tipp für heute, die Abrufzeit und die Quellenangaben.
-2. Öffne `/weather` über die Navigation und die Wetterkarte. Prüfe fünf Tage mit denselben ersten drei Prognosen, Beobachtungszeit, Abrufzeit und je einem Tipp. Prozentwerte zeigen eine Wahrscheinlichkeit, mm eine Niederschlagsmenge. Fehlende Werte erscheinen als Strich und `0` erscheint mit Einheit.
+1. Melde dich in REAL an und öffne das Dashboard für eine WG mit Schweizer `place`. Prüfe, dass zuerst das Dashboard und danach die Wetterkarte mit Ort, Wetterlage, Temperatur und dem Haushaltstipp für den Tag sichtbar werden.
+2. Öffne `/weather` über die Navigation und die Wetterkarte. Prüfe fünf Prognosetage, Beobachtungszeit, Abrufzeit, Quellenangaben und einen Tipp je Tag. Prozentwerte zeigen eine Wahrscheinlichkeit, mm eine Niederschlagsmenge. Fehlende Werte erscheinen als Strich und `0` erscheint mit Einheit.
 3. Starte mit gedrosseltem Netzwerk einen Abruf und wechsle vor der Antwort zu einer WG mit anderem Ort. Die alte Karte soll verschwinden und der neue Ort bestehen bleiben, auch wenn der vorige Abruf später eintrifft. Prüfe die WG-Auswahl zusätzlich in DEMO und die Rückkehr ins Dashboard mit dem gewählten Demo-Mitglied.
 4. Prüfe ein lokales Backend mit unerreichbarem Wetterdienst. Die Karte zeigt einen Wetterfehler und **Erneut versuchen**. Chores, Shopping, Finances und der Roomie Score müssen weiterhin verfügbar sein.
 5. Prüfe beide Wetteransichten bei mobilem und breitem Fenster, im hellen und dunklen Modus sowie mit allen sechs Farbpaletten.

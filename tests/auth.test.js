@@ -1008,6 +1008,7 @@ test("Dashboard and Weather page render independently of an unavailable weather 
   const html = await dashboard.text();
   assert.match(html, /aria-label="Wetter im Haushalt"/);
   assert.match(html, /href="\/weather\?householdId=household-1"/);
+  assert.doesNotMatch(html, /Weather data by Open-Meteo/);
   assert.match(html, /Test milk/);
   const detail = await browser.request("/weather");
   assert.equal(detail.status, 200);
@@ -1862,7 +1863,7 @@ test("all main headings have a labelled native info dialog with a close control"
     [guest, "/", "Welcome to Roomies"], [guest, "/demo/unlock", "Roomies Demo"], [real, "/", "Dashboard"],
     [real, "/chores", "Chores"], [real, "/shopping", "Shopping List"], [real, "/finances", "Finances"],
     [real, "/members", "Members"], [real, "/household", "Household"], [real, "/onboarding", "Household Onboarding"],
-    [real, "/roomie-score", "Roomie Score"],
+    [real, "/roomie-score", "Roomie Score"], [real, "/weather", "Weather"],
   ]) {
     const html = await (await browser.request(path)).text();
     const markup = html.replace(/<!--[\s\S]*?-->/g, "");

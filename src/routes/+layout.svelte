@@ -36,8 +36,8 @@
 
   const navigation = [
     { label: "Dashboard", href: "/" },
-    { label: "Weather", href: "/weather" },
     { label: "Roomie Score", href: "/roomie-score" },
+    { label: "Weather", href: "/weather" },
     { label: "Chores", href: "/chores" },
     { label: "Shopping List", href: "/shopping" },
     { label: "Finances", href: "/finances" },

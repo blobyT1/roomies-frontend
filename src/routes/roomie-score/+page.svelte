@@ -40,6 +40,7 @@
   <h1 class="mb-0">Roomie Score</h1>
   <PageInfo title="Roomie Score" description="Sieh, wofür du Punkte gesammelt hast, setze dir ein Monatsziel und vergleiche die Beiträge in deiner WG." />
 </div>
+<p class="lead mb-4">Compare monthly scores in your household.</p>
 
 {#if demo && households.length > 0}
   <div class="row g-3 mb-4">

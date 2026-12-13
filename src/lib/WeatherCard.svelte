@@ -5,6 +5,7 @@
   let weather = $state(null);
   let error = $state("");
   let refreshCount = $state(0);
+  let today = $derived(weather?.forecast[0]);
 
   const messages = {
     LOCATION_UNAVAILABLE: "Für diesen Haushaltsort gibt es keine Wetterdaten. Prüfe den Ort in den Haushaltseinstellungen.",
@@ -64,8 +65,13 @@
 <section class="card mb-4" aria-label={detailed ? "Wettervorhersage" : "Wetter im Haushalt"}>
   <div class="card-body p-3 p-md-4">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-      <h2 class="h4 mb-0">{weather ? weather.location.name : "Wetter"}</h2>
-      {#if href}<a class="btn btn-sm btn-outline-primary" href={href}>Zur Wettervorhersage</a>{/if}
+      <div>
+        <h2 class="h4 mb-0">{weather ? weather.location.name : "Wetter"}</h2>
+        {#if !detailed && today}
+          <time class="small text-body-secondary" datetime={today.date}>{dates.format(new Date(today.date))}</time>
+        {/if}
+      </div>
+      {#if href}<a class="btn btn-sm btn-outline-roomies" href={href}>Zur Wettervorhersage</a>{/if}
       {#if detailed && weather}
         <button class="btn btn-sm btn-outline-primary" type="button" onclick={() => refreshCount++}>Aktualisieren</button>
       {/if}
@@ -76,33 +82,29 @@
       <button class="btn btn-sm btn-outline-primary mb-3" type="button" onclick={() => refreshCount++}>Erneut versuchen</button>
     {:else if !weather}
       <p class="text-body-secondary" role="status">Wetter wird geladen…</p>
-    {:else}
+    {:else if detailed}
       {@const { location, current, forecast, updatedAt } = weather}
-      {#if detailed}
-        <p class="text-body-secondary">{[location.region, location.country].filter(Boolean).join(", ")}</p>
-      {/if}
+      <p class="text-body-secondary">{[location.region, location.country].filter(Boolean).join(", ")}</p>
       <div class="d-flex align-items-center gap-3 mb-3 roomies-accent-text">
         <WeatherIcon category={current.conditionCategory} isDay={current.isDay} />
         <p class="h3 mb-0">{value(current.temperature, "°C")}</p>
         <p class="mb-0">{current.condition}</p>
       </div>
 
-      {#if detailed}
-        <dl class="d-flex flex-wrap gap-3 mb-2">
-          {@render metric("Gefühlt", current.apparentTemperature, "°C")}
-          {@render metric("Luftfeuchtigkeit", current.humidity, "%")}
-          {@render metric("Wind", current.windSpeed, "km/h")}
-          {@render metric("Aktueller Niederschlag", current.precipitation, "mm")}
-        </dl>
-        <p class="small text-body-secondary">Beobachtet am
-          <time datetime={current.observedAt}>{timestamp(current.observedAt, location.timezone)}</time>
-          ({location.timezone})
-        </p>
-      {/if}
+      <dl class="d-flex flex-wrap gap-3 mb-2">
+        {@render metric("Gefühlt", current.apparentTemperature, "°C")}
+        {@render metric("Luftfeuchtigkeit", current.humidity, "%")}
+        {@render metric("Wind", current.windSpeed, "km/h")}
+        {@render metric("Aktueller Niederschlag", current.precipitation, "mm")}
+      </dl>
+      <p class="small text-body-secondary">Beobachtet am
+        <time datetime={current.observedAt}>{timestamp(current.observedAt, location.timezone)}</time>
+        ({location.timezone})
+      </p>
 
-      <ul class={detailed ? "list-group mb-3" : "list-unstyled row g-2 mb-3"} aria-label="Tagesprognosen">
-        {#each (detailed ? forecast : forecast.slice(0, 3)) as day (day.date)}
-          <li class={detailed ? "list-group-item py-3" : "col flex-grow-1"}>
+      <ul class="list-group mb-3" aria-label="Tagesprognosen">
+        {#each forecast as day (day.date)}
+          <li class="list-group-item py-3">
             <div class="d-flex align-items-center gap-2">
               <WeatherIcon category={day.conditionCategory} />
               <div>
@@ -110,37 +112,74 @@
                 <p class="small mb-0">{day.condition}</p>
               </div>
             </div>
-            {#if detailed}
-              <dl class="d-flex flex-wrap gap-3 mt-2 mb-2">
-                {@render metric("Minimum", day.minTemperature, "°C")}
-                {@render metric("Maximum", day.maxTemperature, "°C")}
-                {@render metric("Max. Niederschlagswahrscheinlichkeit", day.precipitationProbability, "%")}
-                {@render metric("Erwarteter Niederschlag", day.precipitationSum, "mm")}
-                {#if day.snowfallSum > 0 || ["SNOW", "SNOW_SHOWERS"].includes(day.conditionCategory)}
-                  {@render metric("Neuschnee", day.snowfallSum, "cm")}
-                {/if}
-                {@render metric("Max. Wind", day.maxWindSpeed, "km/h")}
-                {@render metric("Max. Böen", day.maxWindGusts, "km/h")}
-              </dl>
-              <p class="mb-0"><strong>Haushaltstipp</strong> · {day.householdTip}</p>
-            {:else}
-              <p class="small mb-0">{value(day.minTemperature, "°C")} / {value(day.maxTemperature, "°C")}</p>
-            {/if}
+            <dl class="d-flex flex-wrap gap-3 mt-2 mb-2">
+              {@render metric("Minimum", day.minTemperature, "°C")}
+              {@render metric("Maximum", day.maxTemperature, "°C")}
+              {@render metric("Max. Niederschlagswahrscheinlichkeit", day.precipitationProbability, "%")}
+              {@render metric("Erwarteter Niederschlag", day.precipitationSum, "mm")}
+              {#if day.snowfallSum > 0 || ["SNOW", "SNOW_SHOWERS"].includes(day.conditionCategory)}
+                {@render metric("Neuschnee", day.snowfallSum, "cm")}
+              {/if}
+              {@render metric("Max. Wind", day.maxWindSpeed, "km/h")}
+              {@render metric("Max. Böen", day.maxWindGusts, "km/h")}
+            </dl>
+            <p class="mb-0"><strong>Haushaltstipp</strong> · {day.householdTip}</p>
           </li>
         {/each}
       </ul>
 
-      {#if !detailed}<p><strong>Haushaltstipp für {dates.format(new Date(forecast[0].date))}</strong> · {forecast[0].householdTip}</p>{/if}
       <p class="small text-body-secondary mb-1">Abgerufen am
         <time datetime={updatedAt}>{timestamp(updatedAt, location.timezone)}</time>
         ({location.timezone})
       </p>
+    {:else}
+      {@const { current } = weather}
+      <div class="d-flex flex-wrap align-items-center gap-3 gap-md-4">
+        <div class="d-flex align-items-center gap-3">
+          <div class="today-icon roomies-tint roomies-accent-text rounded-3 p-2">
+            <WeatherIcon category={current.conditionCategory} isDay={current.isDay} />
+          </div>
+          <div>
+            <p class="today-temperature roomies-accent-text fw-semibold mb-0">{value(current.temperature, "°C")}</p>
+            <p class="text-body-secondary mb-0">{current.condition}</p>
+          </div>
+        </div>
+        {#if today?.householdTip}
+          <div class="today-tip roomies-tint rounded-3 px-3 py-2">
+            <strong class="small roomies-accent-text">Haushaltstipp</strong>
+            <p class="mb-0">{today.householdTip}</p>
+          </div>
+        {/if}
+      </div>
     {/if}
 
-    <p class="small text-body-secondary mb-0">
-      <a href="https://open-meteo.com/">Weather data by Open-Meteo</a>
-      · Ortsdaten von <a href="https://www.geonames.org/">GeoNames</a>
-      · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
-    </p>
+    {#if detailed}
+      <p class="small text-body-secondary mb-0">
+        <a href="https://open-meteo.com/">Weather data by Open-Meteo</a>
+        · Ortsdaten von <a href="https://www.geonames.org/">GeoNames</a>
+        · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+      </p>
+    {/if}
   </div>
 </section>
+
+<style>
+  .today-icon {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 3.25rem;
+    height: 3.25rem;
+  }
+
+  .today-temperature {
+    font-size: clamp(1.75rem, 4vw, 2.5rem);
+    line-height: 1.1;
+  }
+
+  .today-tip {
+    flex: 1 1 15rem;
+    max-width: 42rem;
+    border-inline-start: 0.2rem solid var(--roomies-action);
+  }
+</style>
