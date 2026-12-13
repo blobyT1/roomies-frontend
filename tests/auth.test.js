@@ -9,7 +9,7 @@ import { calculatePKCECodeChallenge } from "openid-client";
 import { createDemoPasswordHash } from "#lib/server/demo-password.js";
 import { validateDraft } from "#lib/ai-drafts.js";
 import { previewSplit } from "../src/routes/finances/amounts.js";
-import { createMockRoomiesApi } from "./mock-roomies-api.js";
+import { createMockRoomiesApi, weatherFixture } from "./mock-roomies-api.js";
 
 const origin = "https://roomies.test";
 const issuer = "https://auth0.roomies.test/";
@@ -206,7 +206,9 @@ test("anonymous entry is public, protected pages and actions are guarded", async
   assert.match(html, /roomies-theme-mode/);
   assert.doesNotMatch(html, /href="\/chores"/);
   assert.match(page.headers.get("cache-control"), /no-store/);
-  for (const path of ["/chores", "/shopping", "/finances", "/members", "/household", "/roomie-score", "/onboarding"]) {
+  assert.doesNotMatch(html, /aria-label="Wetter im Haushalt"|href="\/weather"/);
+  assert.equal((await browser.request("/api/weather?householdId=household-1")).status, 401);
+  for (const path of ["/chores", "/shopping", "/finances", "/members", "/household", "/roomie-score", "/weather", "/onboarding"]) {
     assert.equal(redirectLocation(await browser.request(path)), "/");
   }
   assert.deepEqual(await (await browser.request("/chores/__data.json")).json(), { type: "redirect", status: 303, location: "/" });
@@ -954,6 +956,98 @@ function mockBackendResponse(context, endpoint, response, api = backend) {
 
 const chatPath = "/api/ai/chat";
 const chatEndpoint = `POST ${chatPath}`;
+
+test("Weather forwards the verified token to the selected REAL or DEMO backend", async () => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo({ accessToken: secondApiToken });
+  const realStart = backend.requests.length;
+  const demoStart = demoBackend.requests.length;
+  const path = "/api/weather?householdId=household-1";
+  const realWeather = await real.request(path);
+  const demoWeather = await demo.request(path);
+  for (const response of [realWeather, demoWeather]) {
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control"), /private.*no-store/);
+    assert.deepEqual(await response.json(), weatherFixture());
+  }
+  assertApiRequests(realStart, apiToken, [membershipEndpoint, "GET /api/households/household-1/weather"]);
+  assertApiRequests(demoStart, secondApiToken, ["GET /api/households", "GET /api/households/household-1/weather"], demoBackend);
+});
+
+test("Weather rejects invalid and foreign household IDs and uses the current REAL selection", async (context) => {
+  const [primary] = backend.memberships.get(`Bearer ${apiToken}`);
+  isolateMemberships(context, apiToken, [primary, { ...primary,
+    householdId: "household-2", householdName: "Other WG", memberId: "member-3" }]);
+  mockBackendResponse(context, "GET /api/households/household-2/weather", () => [200, weatherFixture("Zürich")]);
+  const real = await signedInBrowser();
+  const demo = await signedInDemo();
+
+  assert.equal((await real.request("/api/weather")).status, 400);
+  assert.equal((await real.request("/api/weather?householdId=..%2Fmembers")).status, 400);
+  const start = backend.requests.length;
+  assert.equal((await real.request("/api/weather?householdId=foreign")).status, 403);
+  assert.equal((await real.request("/api/weather?householdId=household-2")).status, 403);
+  assertApiRequests(start, apiToken, [membershipEndpoint, membershipEndpoint]);
+  const demoStart = demoBackend.requests.length;
+  assert.equal((await demo.request("/api/weather?householdId=foreign")).status, 403);
+  assertApiRequests(demoStart, apiToken, ["GET /api/households"], demoBackend);
+
+  assert.equal((await real.request("/weather?householdId=household-2")).status, 200);
+  assert.equal((await real.request("/api/weather?householdId=household-1")).status, 403);
+  const response = await real.request("/api/weather?householdId=household-2");
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).location.name, "Zürich");
+});
+
+test("Dashboard and Weather page render independently of an unavailable weather provider", async (context) => {
+  mockBackendResponse(context, "GET /api/households/household-1/weather", () => [503, { message: "internal provider error" }]);
+  const browser = await signedInBrowser();
+  const start = backend.requests.length;
+  const dashboard = await browser.request("/");
+  assert.equal(dashboard.status, 200);
+  const html = await dashboard.text();
+  assert.match(html, /aria-label="Wetter im Haushalt"/);
+  assert.match(html, /href="\/weather\?householdId=household-1"/);
+  assert.match(html, /Weather data by Open-Meteo/);
+  assert.match(html, /Test milk/);
+  const detail = await browser.request("/weather");
+  assert.equal(detail.status, 200);
+  assert.match(await detail.text(), /aria-label="Wettervorhersage"/);
+  assert.ok(backend.requests.slice(start).every(({ path }) => !path.endsWith("/weather")));
+
+  const failure = await browser.request("/api/weather?householdId=household-1");
+  assert.equal(failure.status, 503);
+  assert.deepEqual(await failure.json(), { code: "WEATHER_UNAVAILABLE" });
+});
+
+test("Weather preserves onboarding and the DEMO dashboard selection", async (context) => {
+  isolateMemberships(context, apiToken, []);
+  const real = await signedInBrowser();
+  assert.equal(redirectLocation(await real.request("/weather")), "/onboarding");
+  assert.equal((await real.request("/api/weather?householdId=household-1")).status, 403);
+
+  const demo = await signedInDemo();
+  const unselected = await (await demo.request("/weather")).text();
+  assert.match(unselected, /Wähle einen Haushalt aus/);
+  assert.doesNotMatch(unselected, /aria-label="Wettervorhersage"/);
+  const dashboard = await (await demo.request("/?householdId=household-1&memberId=member-1")).text();
+  assert.match(dashboard, /href="\/weather\?householdId=household-1&amp;memberId=member-1"/);
+  const detail = await (await demo.request("/weather?householdId=household-1&memberId=member-1")).text();
+  assert.match(detail, /href="\/\?householdId=household-1&amp;memberId=member-1"/);
+  assert.match(detail, /Weather data by Open-Meteo/);
+});
+
+test("Weather exposes a safe location status for missing and ambiguous places", async (context) => {
+  let code = "LOCATION_UNAVAILABLE";
+  mockBackendResponse(context, "GET /api/households/household-1/weather", () => [422, { code, message: "private error" }]);
+  const real = await signedInBrowser();
+  for (const expected of ["LOCATION_UNAVAILABLE", "LOCATION_AMBIGUOUS"]) {
+    code = expected;
+    const response = await real.request("/api/weather?householdId=household-1");
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), { code: expected });
+  }
+});
 
 function chatRequest(browser, body, { path = chatPath, headers = {} } = {}) {
   return browser.request(path, {
@@ -1769,7 +1863,7 @@ test("all main headings have a labelled native info dialog with a close control"
     [guest, "/", "Welcome to Roomies"], [guest, "/demo/unlock", "Roomies Demo"], [real, "/", "Dashboard"],
     [real, "/chores", "Chores"], [real, "/shopping", "Shopping List"], [real, "/finances", "Finances"],
     [real, "/members", "Members"], [real, "/household", "Household"], [real, "/onboarding", "Household Onboarding"],
-    [real, "/roomie-score", "Roomie Score"],
+    [real, "/roomie-score", "Roomie Score"], [real, "/weather", "Weather"],
   ]) {
     const html = await (await browser.request(path)).text();
     const markup = html.replace(/<!--[\s\S]*?-->/g, "");

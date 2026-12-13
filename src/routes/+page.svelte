@@ -1,4 +1,5 @@
 <script>
+  import WeatherCard from "#lib/WeatherCard.svelte";
   import { navigating } from "$app/state";
   import PageInfo from "#lib/PageInfo.svelte";
   import RoomieScoreOverview from "#lib/RoomieScoreOverview.svelte";
@@ -15,6 +16,9 @@
   let actorParams = $derived(data.membership ? {} : { actingMemberId: memberId });
   let choresHref = $derived(`/chores?${new URLSearchParams({ householdId, ...actorParams, status: "MINE" })}`);
   let shoppingHref = $derived(`/shopping?${new URLSearchParams({ householdId })}`);
+  let weatherHref = $derived(`/weather?${new URLSearchParams({ householdId,
+    ...(data.environment === "DEMO" && memberId ? { memberId } : {}),
+  })}`);
   let financesHref = $derived(`/finances?${new URLSearchParams({ householdId, ...actorParams, filter: "my-debts" })}`);
   let scoresHref = $derived(`/roomie-score?${new URLSearchParams({
     householdId, ...(data.environment === "DEMO" && memberId ? { memberId } : {}),
@@ -135,6 +139,12 @@
 {/if}
 
 {#if loading}<p class="text-body-secondary" role="status">Übersicht wird geladen…</p>{/if}
+
+{#if householdId && !loading}
+  {#key householdId}
+    <WeatherCard {householdId} href={weatherHref} />
+  {/key}
+{/if}
 
 <div hidden={loading}>
   {#if householdError}

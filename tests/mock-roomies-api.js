@@ -19,6 +19,20 @@ const expense = { id: expenseId, title: "Shared groceries", amount: 10, date: "2
 const share = { id: "share-1", expenseId, memberId: "member-1", amountShare: 10, status: "OPEN" };
 const item = { id: "item-1", householdId, name: "Test milk", status: "OPEN", points: 1 };
 
+export function weatherFixture(name = "Winterthur") {
+  return {
+    location: { name, country: "Switzerland", region: "Zurich", timezone: "Europe/Zurich" },
+    current: { temperature: 0, apparentTemperature: null, humidity: 60, windSpeed: 5, precipitation: 0,
+      weatherCode: 3, condition: "Bedeckt", conditionCategory: "OVERCAST", isDay: true,
+      observedAt: "2026-12-13T11:00:00+01:00" },
+    forecast: Array.from({ length: 5 }, (_, day) => ({ date: `2026-12-${13 + day}`, minTemperature: null,
+      maxTemperature: 3, weatherCode: 3, condition: "Bedeckt", conditionCategory: "OVERCAST",
+      precipitationProbability: 0, precipitationSum: 0, snowfallSum: 0, maxWindSpeed: 4, maxWindGusts: 8,
+      householdTip: "Plane deine Haushaltsarbeiten passend zum lokalen Wetter." })),
+    updatedAt: "2026-12-13T10:05:00Z", source: "Open-Meteo",
+  };
+}
+
 function pageOf(content, pageNumber = 1, pageSize = 5) {
   const number = Number(pageNumber) - 1;
   const size = Number(pageSize);
@@ -32,6 +46,7 @@ function pageOf(content, pageNumber = 1, pageSize = 5) {
 const getResponses = {
   "/api/households": () => [household],
   "/api/households/household-1": () => household,
+  "/api/households/household-1/weather": () => weatherFixture(),
   "/api/members": () => members,
   "/api/roomie-scores": () => [],
   "/api/roomie-scores/breakdown": ({ householdId, month, memberId }) => ({
