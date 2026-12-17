@@ -45,6 +45,8 @@ function pageOf(content, pageNumber = 1, pageSize = 5) {
 
 const getResponses = {
   "/api/households": () => [household],
+  "/api/super-admin/households": () => [{ id: householdId, name: household.name, place: household.place }],
+  "/api/super-admin/households/household-1/members": () => members.map(({ id, name, role }) => ({ id, name, role, status: "ACTIVE" })),
   "/api/households/household-1": () => household,
   "/api/households/household-1/weather": () => weatherFixture(),
   "/api/members": () => members,
@@ -102,6 +104,7 @@ export function createMockRoomiesApi(tokens, { real = false } = {}) {
   const requests = [];
   const failures = new Map();
   const overrides = new Map();
+  const superAdmins = new Set();
   const acceptedHeaders = new Set(tokens.map((token) => `Bearer ${token}`));
   const memberships = new Map(tokens.map((token, index) => {
     const member = members[index];
@@ -116,22 +119,31 @@ export function createMockRoomiesApi(tokens, { real = false } = {}) {
     const params = Object.fromEntries(url.searchParams);
     const rawBody = await text(request);
     const body = rawBody ? JSON.parse(rawBody) : null;
-    const call = { method, path, params, body, authorization: headers.authorization };
+    const actingMemberId = headers["x-roomies-acting-member"];
+    const superAdmin = real && superAdmins.has(headers.authorization);
+    const actingMember = actingMemberId && superAdmin ? members.find(({ id }) => id === actingMemberId) : null;
+    const currentMemberships = actingMember ? [{ householdId, householdName: household.name,
+      memberId: actingMember.id, memberName: actingMember.name, role: actingMember.role }]
+      : memberships.get(headers.authorization) ?? [];
+    const call = { method, path, params, body, authorization: headers.authorization, ...(actingMemberId && { actingMemberId }) };
     requests.push(call);
 
     const key = `${method} ${path}`;
     const query = real && (key === "GET /api/roomie-scores/breakdown" || key === "GET /api/expenses/paged")
-      ? { ...params, memberId: memberships.get(headers.authorization)?.find((row) => row.householdId === params.householdId)?.memberId }
+      ? { ...params, memberId: currentMemberships.find((row) => row.householdId === params.householdId)?.memberId }
       : params;
-    const failure = acceptedHeaders.has(headers.authorization) ? failures.get(key) : 401;
+    const adminDenied = (path.startsWith("/api/super-admin/") && !superAdmin) || (actingMemberId && !actingMember);
+    const failure = acceptedHeaders.has(headers.authorization) ? (adminDenied ? 403 : failures.get(key)) : 401;
     const draft = key === "POST /api/ai/drafts" && Object.hasOwn(aiDrafts, body?.type)
       ? [200, { type: body.type, draft: aiDrafts[body.type], missingFields: [], messages: [] }] : null;
     const [status, value] = failure ? [failure, { message: "Private backend diagnostic" }]
       : overrides.get(key)?.(call) ?? (key === "GET /api/onboarding/memberships" && real
-        ? [200, memberships.get(headers.authorization) ?? []]
+        ? [200, currentMemberships]
         : method === "GET" && getResponses[path] ? [200, getResponses[path](query)] : draft ?? mutationResponses[key] ?? [404, {}]);
-    response.writeHead(status, { "content-type": "application/json" }).end(status === 204 ? "" : JSON.stringify(value));
+    response.writeHead(status, { "content-type": "application/json",
+      ...(superAdmin && key === "GET /api/onboarding/memberships" && { "x-roomies-super-admin": "true" }),
+    }).end(status === 204 ? "" : JSON.stringify(value));
   }
 
-  return { requests, failures, overrides, memberships, handle };
+  return { requests, failures, overrides, memberships, superAdmins, handle };
 }

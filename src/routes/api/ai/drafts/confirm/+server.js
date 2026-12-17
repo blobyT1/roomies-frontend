@@ -27,7 +27,7 @@ export async function POST(event) {
       return draftError(400, "Prüfe diese Felder: " + missingFields.map((key) => draftFieldLabels[key]).join(", ") + ".",
         { missingFields });
     }
-    finish = claimDraftTicket(draftId, event.locals.session, household.householdId, type);
+    finish = claimDraftTicket(draftId, event.locals.session, household.householdId, type, event.locals.superAdminSelection?.scope);
     if (!finish) return draftError(409, "Dieser Entwurf läuft bereits, wurde verwendet oder ist abgelaufen.", { blocked: true });
     if (type !== "EXPENSE") payload.householdId = household.householdId;
 

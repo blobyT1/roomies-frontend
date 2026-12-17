@@ -23,7 +23,7 @@ export async function POST(event) {
         || !Array.isArray(data.missingFields) || !Array.isArray(data.messages)) {
       return draftError(502, "Die KI hat keinen gültigen Entwurf geliefert.");
     }
-    const draftId = issueDraftTicket(event.locals.session, household.householdId, type);
+    const draftId = issueDraftTicket(event.locals.session, household.householdId, type, event.locals.superAdminSelection?.scope);
     if (!draftId) return draftError(503, "Der Entwurfsdienst ist gerade ausgelastet.");
     return Response.json({ type, draft: data.draft, missingFields: data.missingFields, messages: data.messages,
       draftId, members, verifiedCreator: household.memberId ?? null });

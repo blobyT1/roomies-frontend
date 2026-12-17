@@ -1,8 +1,9 @@
 <script>
+  import { withAdminContext } from "./admin-context.js";
   import { onDestroy, tick } from "svelte";
   import AiCreationDraft from "./AiCreationDraft.svelte";
 
-  let { householdId } = $props();
+  let { householdId, adminContext } = $props();
   const id = $props.id();
   const examples = [
     "Welche Aufgaben sind noch offen?",
@@ -54,7 +55,7 @@
 
     try {
       conversationId ??= crypto.randomUUID();
-      const response = await fetch("/api/ai/chat", {
+      const response = await fetch(withAdminContext("/api/ai/chat", adminContext), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ householdId, conversationId, message }),
@@ -147,7 +148,7 @@
   </form>
   </div>
   <div class="flex-grow-1 chat-mode" class:d-none={!creating}>
-    <AiCreationDraft {householdId} />
+    <AiCreationDraft {householdId} {adminContext} />
   </div>
 </dialog>
 

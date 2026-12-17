@@ -954,6 +954,63 @@ function mockBackendResponse(context, endpoint, response, api = backend) {
   context.after(() => api.overrides.delete(endpoint));
 }
 
+test("The super-admin directory requires a REAL account approved by the backend", async () => {
+  const real = await signedInBrowser();
+  const demo = await signedInDemo();
+  assert.equal(redirectLocation(await client().request("/super-admin")), "/");
+  assert.equal((await real.request("/super-admin")).status, 403);
+  assert.equal((await demo.request("/super-admin")).status, 403);
+  assert.doesNotMatch(await (await real.request("/")).text(), /href="\/super-admin"/);
+  const denied = await submitPage(real, "/super-admin?householdId=household-1&/start", {
+    householdId: "household-1", memberId: "member-1",
+  });
+  assert.equal(denied.status, 403);
+  assert.ok(!real.cookies.has("__Host-roomies-super-admin"));
+});
+
+test("Super-admin selection uses the REAL application as the selected member and rejects stale forms", async (context) => {
+  const adminToken = isolateMemberships(context, secondApiToken, []);
+  backend.superAdmins.add(adminToken);
+  context.after(() => backend.superAdmins.delete(adminToken));
+  const browser = await signedInBrowser({ accessToken: secondApiToken, subject: "auth0|super-admin" });
+  assert.equal(redirectLocation(await browser.request("/")), "/onboarding");
+  assert.match(await (await browser.request("/onboarding")).text(), /href="\/super-admin"/);
+
+  const directory = await browser.request("/super-admin?householdId=household-1");
+  assert.equal(directory.status, 200);
+  assert.match(await directory.text(), /Als Second Member öffnen/);
+  const selectMember = (memberId) => submitPage(browser, "/super-admin?householdId=household-1&/start", {
+    householdId: "household-1", memberId,
+  });
+  assert.equal((await selectMember("member-from-another-household")).status, 403);
+  assert.equal(redirectLocation(await selectMember("member-1")), "/?householdId=household-1");
+  const { payload } = await decryptCookie(browser, "super-admin");
+  const page = await browser.request("/shopping?householdId=household-1");
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /Du handelst als Test Member in Test Household/);
+  assert.ok(html.includes(`adminContext=${payload.scope}`));
+
+  const path = `/shopping?householdId=household-1&adminContext=${payload.scope}&/buyItem`;
+  const start = backend.requests.length;
+  const bought = await submit(browser, path, { itemId: "item-1", memberId: "ignored-form-member" });
+  assert.equal((await bought.json()).type, "success");
+  const requests = assertApiRequests(start, secondApiToken, [membershipEndpoint,
+    "GET /api/shopping-items/item-1", "PUT /api/shopping-items/item-1/buy"]);
+  assert.ok(requests.every(({ actingMemberId }) => actingMemberId === "member-1"));
+  assert.deepEqual(requests.find(({ method }) => method === "PUT").body, {});
+
+  assert.equal(redirectLocation(await selectMember("member-2")), "/?householdId=household-1");
+  const staleStart = backend.requests.length;
+  assert.equal((await submit(browser, path, { itemId: "item-1" })).status, 409);
+  assert.equal(backend.requests.length, staleStart);
+
+  const originalMode = await submitPage(browser, "/super-admin?/stop", {});
+  assert.equal(redirectLocation(originalMode), "/");
+  assert.ok(!browser.cookies.has("__Host-roomies-super-admin"));
+  assert.equal(redirectLocation(await browser.request("/")), "/onboarding");
+});
+
 const chatPath = "/api/ai/chat";
 const chatEndpoint = `POST ${chatPath}`;
 

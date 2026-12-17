@@ -1,4 +1,5 @@
 <script>
+  import { withAdminContext } from "#lib/admin-context.js";
   import { enhance } from "$app/forms";
   import ListPagination from "#lib/ListPagination.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
@@ -8,7 +9,8 @@
   let { households, householdId, status, items, pagination, buyers, error, buyerError } = $derived(data);
   let buyerNames = $derived(new Map(buyers.map(({ id, name }) => [id, name])));
   let feedback = $derived(form?.householdId === householdId ? form : null);
-  let actionQuery = $derived(`${shoppingQuery(householdId, status, (pagination?.number ?? 0) + 1)}&`);
+  let actionQuery = $derived(`${withAdminContext(shoppingQuery(householdId, status,
+    (pagination?.number ?? 0) + 1), data.adminContext)}&`);
   let submitting = $state(false);
 
   function shoppingQuery(householdId, status, pageNumber = 1) {

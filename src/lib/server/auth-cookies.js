@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { dev } from "$app/env";
 import { EncryptJWT, jwtDecrypt } from "jose";
 import { isEnvironment } from "./environments.js";
@@ -66,6 +67,7 @@ export async function writeSession(event, settings, tokens, environment) {
     || !Number.isFinite(expiry) || expiry <= now) throw new Error("Invalid token lifetime or identity");
 
   const email = claims.email ?? null;
+  clearSuperAdminSelection(event);
   await writeCookie(event, settings, "session", {
     environment,
     user: { sub: claims.sub, name: claims.name || claims.nickname || email || "Roomies user", email },
@@ -76,6 +78,33 @@ export async function writeSession(event, settings, tokens, environment) {
   event.cookies.set(cookieName(event, "previous-session"), "1", {
     ...cookieOptions(event), expires: new Date((expiry + reauthenticationWindow) * 1000),
   });
+}
+
+function sessionFingerprint(session) {
+  return createHash("sha256").update(session.accessToken).digest("base64url");
+}
+
+export async function loadSuperAdminSelection(event, settings, session) {
+  if (session?.environment !== "REAL") return null;
+  const sealed = event.cookies.get(cookieName(event, "super-admin"));
+  if (!sealed) return null;
+  const selection = await readCookie(sealed, settings, "super-admin");
+  if (selection?.sessionFingerprint === sessionFingerprint(session) && selection.householdId
+    && selection.memberId && selection.scope) return selection;
+  clearSuperAdminSelection(event);
+  return null;
+}
+
+export function writeSuperAdminSelection(event, settings, householdId, memberId) {
+  const session = event.locals.session;
+  return writeCookie(event, settings, "super-admin", {
+    householdId, memberId, scope: randomUUID(), sessionFingerprint: sessionFingerprint(session),
+  }, session.exp);
+}
+
+export function clearSuperAdminSelection(event) {
+  const name = cookieName(event, "super-admin");
+  if (event.cookies.get(name)) event.cookies.delete(name, cookieOptions(event));
 }
 
 export async function loadSession(event, settings) {
@@ -96,4 +125,5 @@ export function clearSession(event) {
   for (const kind of ["session", "transaction", "previous-session"]) {
     event.cookies.delete(cookieName(event, kind), cookieOptions(event));
   }
+  clearSuperAdminSelection(event);
 }

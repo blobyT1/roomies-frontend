@@ -100,7 +100,7 @@
       <p class="text-body-secondary">Select a household to view its details.</p>
     {/if}
 
-    {#if data.membership}
+    {#if data.membership && !data.adminContext}
       {#if data.membership.role === "ADMIN"}
         <section class="card card-body mb-4" aria-labelledby="invite-members">
           <h2 class="h5" id="invite-members">Invite members</h2>
@@ -114,7 +114,7 @@
         </section>
       {/if}
       <a class="btn btn-roomies" href="/onboarding">Create or join another household</a>
-    {:else}
+    {:else if !data.membership}
     <form class="card card-body" method="post" {action} use:enhance={enhanceHouseholdForm}>
       <h2 class="h5 mb-3" id="add-household">Add a household</h2>
       <div class="mb-3">

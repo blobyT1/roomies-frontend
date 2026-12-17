@@ -1,6 +1,7 @@
 import { error, redirect } from "@sveltejs/kit";
 import { dev } from "$app/env";
 import { apiErrorMessage, apiStatus, createApiClient } from "./api.js";
+import { clearSuperAdminSelection } from "./auth-cookies.js";
 
 const preference = "roomies-household";
 
@@ -14,32 +15,41 @@ export function clearHouseholdPreference(event) {
 
 export async function loadHouseholdContext(event, { onboarding, mutation }) {
   const api = createApiClient(event);
+  const selection = event.locals.superAdminSelection;
   let memberships;
+  let superAdmin;
   try {
-    const { data } = await api.get("/api/onboarding/memberships");
+    const { data, headers } = await api.get("/api/onboarding/memberships");
+    superAdmin = headers["x-roomies-super-admin"] === "true";
     memberships = data.map(({ householdId, householdName, memberId, memberName, role }) =>
       ({ householdId, householdName, memberId, memberName, role }));
   } catch (cause) {
     const status = apiStatus(cause);
+    if (selection && (status === 401 || status === 403)) clearSuperAdminSelection(event);
     error(status === 401 || status === 403 ? status : 503,
       apiErrorMessage(cause, "Could not load your household memberships. Please try again."));
   }
 
-  if (onboarding) return { memberships, membership: null };
+  if (selection && (!superAdmin || memberships.length !== 1
+    || memberships[0].householdId !== selection.householdId || memberships[0].memberId !== selection.memberId)) {
+    clearSuperAdminSelection(event);
+    error(403, "Diese Super-Admin-Auswahl ist nicht mehr gültig.");
+  }
+  if (onboarding) return { memberships, membership: null, superAdmin };
   if (memberships.length === 0) redirect(303, "/onboarding");
 
   const requested = event.url.searchParams.get("householdId");
   if (mutation && !requested) error(400, "Select a household before submitting this form.");
-  const saved = event.cookies.get(preference);
+  const saved = selection?.householdId ?? event.cookies.get(preference);
   const membership = requested === null
     ? memberships.find(({ householdId }) => householdId === saved) ?? memberships[0]
     : memberships.find(({ householdId }) => householdId === requested);
   if (!membership) error(403, "This household is unavailable. Open the dashboard to select an active household.");
 
-  if (membership.householdId !== saved) {
+  if (!selection && membership.householdId !== saved) {
     event.cookies.set(preference, membership.householdId, preferenceOptions(event));
   }
-  return { memberships, membership };
+  return { memberships, membership, superAdmin };
 }
 
 export function selectedHouseholdId({ url, locals }) {

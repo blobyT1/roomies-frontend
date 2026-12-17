@@ -26,7 +26,7 @@ function backendUrl(value) {
   return null;
 }
 
-export function createApiClient({ locals }) {
+export function createApiClient({ locals }, { acting = true } = {}) {
   const { accessToken, environment } = locals.session ?? {};
   if (!isEnvironment(environment) || typeof accessToken !== "string" || !accessToken.trim()) {
     redirect(303, "/?auth=expired");
@@ -34,13 +34,17 @@ export function createApiClient({ locals }) {
 
   const baseURL = backendUrl(environment === "DEMO" ? API_BASE_URL_DEMO : API_BASE_URL_REAL);
   if (!baseURL) error(503, "The backend for this Roomies environment is not configured.");
+  const memberId = acting && environment === "REAL" ? locals.superAdminSelection?.memberId : undefined;
 
   return axios.create({
     baseURL,
     timeout: 10_000,
     allowAbsoluteUrls: false,
     maxRedirects: 0,
-    headers: { Authorization: `Bearer ${accessToken}` },
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(memberId && { "X-Roomies-Acting-Member": memberId }),
+    },
   });
 }
 
