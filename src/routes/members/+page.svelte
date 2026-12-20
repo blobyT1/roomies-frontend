@@ -113,7 +113,7 @@
                 {/if}
               </div>
             </div>
-            {#if data.membership?.role === "ADMIN" && member.status === "ACTIVE" && member.role === "MEMBER" && member.id !== data.membership.memberId}
+            {#if !data.adminContext && data.membership?.role === "ADMIN" && member.status === "ACTIVE" && member.role === "MEMBER" && member.id !== data.membership.memberId}
               <details class="mt-2">
                 <summary class="roomies-accent-text small">Deactivate {member.name}</summary>
                 <form class="mt-2" method="post" action={`?householdId=${encodeURIComponent(householdId)}&/deactivateMember`} use:enhance={enhanceMemberForm}>

@@ -10,6 +10,8 @@ export function load({ locals, url }) {
     environment: locals.session?.environment ?? null,
     membership: locals.householdContext?.membership ?? null,
     memberships: locals.householdContext?.memberships.map(({ householdId, householdName }) => ({ householdId, householdName })) ?? [],
+    superAdmin: locals.householdContext?.superAdmin ?? false,
+    adminContext: locals.householdContext?.superAdmin ? locals.superAdminSelection?.scope ?? null : null,
     needsReauthentication: locals.needsReauthentication,
   };
 }

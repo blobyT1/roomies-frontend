@@ -1,4 +1,5 @@
 <script>
+  import { withAdminContext } from "#lib/admin-context.js";
   import { enhance } from "$app/forms";
   import ListPagination from "#lib/ListPagination.svelte";
   import PageInfo from "#lib/PageInfo.svelte";
@@ -13,7 +14,8 @@
   let memberNames = $derived(new Map(members.map(({ id, name }) => [id, name])));
   let eligibleMembers = $derived(data.membership ? members.filter(({ active }) => active) : members);
   let feedback = $derived(form?.householdId === householdId ? form : null);
-  let actionQuery = $derived(`${viewQuery(householdId, filter, actingMemberId, (pagination?.number ?? 0) + 1)}&`);
+  let actionQuery = $derived(`${withAdminContext(viewQuery(householdId, filter, actingMemberId,
+    (pagination?.number ?? 0) + 1), data.adminContext)}&`);
   let submitting = $state(false);
 
   const filters = [

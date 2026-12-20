@@ -1,4 +1,5 @@
 <script>
+  import { withAdminContext } from "#lib/admin-context.js";
   import { enhance } from "$app/forms";
   import { navigating } from "$app/state";
   import ListPagination from "#lib/ListPagination.svelte";
@@ -24,7 +25,8 @@
 
   let activeFilter = $derived(expenseFilters.find(({ id }) => id === filter));
   let personalFilter = $derived(activeFilter.id === "my-debts" || activeFilter.id === "owed-to-me");
-  let actionQuery = $derived(`${financesQuery(activeFilter.id, (pagination?.number ?? 0) + 1)}&`);
+  let actionQuery = $derived(`${withAdminContext(financesQuery(activeFilter.id,
+    (pagination?.number ?? 0) + 1), data.adminContext)}&`);
 
   function financesQuery(filter, pageNumber = 1) {
     const params = new URLSearchParams({ householdId });

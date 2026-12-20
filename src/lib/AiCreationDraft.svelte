@@ -1,11 +1,12 @@
 <script>
   import { onDestroy } from "svelte";
   import { invalidateAll } from "$app/navigation";
+  import { withAdminContext } from "./admin-context.js";
   import { draftFieldLabels, draftLabels, validateDraft } from "./ai-drafts.js";
   import { chorePointOptions, shoppingPointOptions } from "./points.js";
   import { amountPattern, formatCents, parseExpenseAmount, previewSplit } from "../routes/finances/amounts.js";
 
-  let { householdId } = $props();
+  let { householdId, adminContext } = $props();
   const id = $props.id();
   let type = $state("CHORE");
   let instruction = $state("");
@@ -37,7 +38,7 @@
   });
 
   async function post(path, body, signal) {
-    const response = await fetch(path, {
+    const response = await fetch(withAdminContext(path, adminContext), {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal,
     });
     return { response, data: await response.json().catch(() => null) };

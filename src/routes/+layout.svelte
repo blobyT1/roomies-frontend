@@ -91,6 +91,9 @@
           {/each}
         </ul>
       {/if}
+      {#if data.superAdmin}
+        <a class="nav-link rounded-2 px-3" href="/super-admin">Super-Admin</a>
+      {/if}
       {#if data.membership}
         {#if data.memberships.length > 1}
           <form method="get" action={page.url.pathname} class="d-flex flex-wrap align-items-center gap-2 py-2 py-xl-0">
@@ -146,6 +149,14 @@
 </nav>
 
 <main class="container py-4 py-lg-5">
+  {#if data.adminContext && data.membership}
+    <aside class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2" aria-label="Super-Admin-Modus">
+      <span><strong>Super-Admin</strong> · Du handelst als {data.membership.memberName} in {data.membership.householdName}.</span>
+      <form method="post" action="/super-admin?/stop">
+        <button class="btn btn-sm btn-outline-roomies" type="submit">Modus beenden</button>
+      </form>
+    </aside>
+  {/if}
   {@render children()}
   {#if data.chatUserKey && data.environment === "DEMO" && !chatHouseholdId}
     <p class="small text-body-secondary mt-4 mb-0">Wähle zuerst eine WG aus, um den Roomies Chat zu nutzen.</p>
@@ -153,7 +164,7 @@
 </main>
 
 {#if data.chatUserKey && chatHouseholdId && page.route.id !== "/onboarding"}
-  {#key JSON.stringify([data.chatUserKey, data.environment, chatHouseholdId])}
-    <RoomiesChat householdId={chatHouseholdId} />
+  {#key JSON.stringify([data.chatUserKey, data.environment, chatHouseholdId, data.adminContext])}
+    <RoomiesChat householdId={chatHouseholdId} adminContext={data.adminContext} />
   {/key}
 {/if}

@@ -32,25 +32,26 @@ export async function readDraftRequest({ locals, request, url }) {
   return input;
 }
 
-function scopeKey(session, householdId, type) {
+function scopeKey(session, householdId, type, adminContext) {
   const fingerprint = createHash("sha256").update(session.accessToken).digest("base64url");
-  return JSON.stringify([session.user.sub, session.environment, fingerprint, householdId, type]);
+  return JSON.stringify([session.user.sub, session.environment, fingerprint, householdId, type, adminContext]);
 }
 
-export function issueDraftTicket(session, householdId, type) {
+export function issueDraftTicket(session, householdId, type, adminContext) {
   const now = Date.now();
   for (const [id, ticket] of tickets) {
     if (!ticket.saving && ticket.expires <= now) tickets.delete(id);
   }
   if (tickets.size >= maxTickets) return null;
   const id = randomUUID();
-  tickets.set(id, { scope: scopeKey(session, householdId, type), expires: now + lifetime, saving: false });
+  tickets.set(id, { scope: scopeKey(session, householdId, type, adminContext), expires: now + lifetime, saving: false });
   return id;
 }
 
-export function claimDraftTicket(id, session, householdId, type) {
+export function claimDraftTicket(id, session, householdId, type, adminContext) {
   const ticket = tickets.get(id);
-  if (!ticket || ticket.saving || ticket.expires <= Date.now() || ticket.scope !== scopeKey(session, householdId, type)) {
+  if (!ticket || ticket.saving || ticket.expires <= Date.now()
+    || ticket.scope !== scopeKey(session, householdId, type, adminContext)) {
     return null;
   }
   ticket.saving = true;
